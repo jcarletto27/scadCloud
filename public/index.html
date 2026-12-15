@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>scadCloud</title>
+<link rel="stylesheet" href="/style.css?v=2">
+<script type="importmap">{"imports":{"three":"/three.js"}}</script>
+<header>
+ <strong><svg viewBox="0 0 32 32"><path fill="#67e7c8" d="M16 1 31 9 16 17 1 9Z"/><path fill="#3fbda6" d="M1 13 16 21 31 13V18L16 26 1 18Z"/><path fill="#26877c" d="M1 21 16 29 31 21V25L16 33 1 25Z"/></svg>scadCloud</strong>
+ <select id="project" aria-label="Project folder"><option value="">Default</option></select>
+ <button id="manage" data-icon="folder">Files</button>
+ <select id="files" aria-label="Open saved file"></select>
+ <button id="create" title="New file" data-icon="plus">New</button>
+ <span class="space"></span>
+ <button id="save" data-icon="save" title="Save and export (Ctrl or ⌘ + S)">Save & render</button>
+ <a id="download" data-icon="download">STL</a>
+ <select id="export" aria-label="Export format"><option value="">Export…</option><option>3MF</option><option>OFF</option><option>SVG</option><option>DXF</option></select>
+</header>
+<dialog id="library" aria-labelledby="libraryTitle">
+ <div class="bar"><b id="libraryTitle" data-icon="folder">Files</b><span class="space"></span><button id="closeFiles" aria-label="Close files">✕</button></div>
+ <div class="filters">
+  <input id="search" placeholder="Search files" aria-label="Search files" type="search">
+  <select id="kind" aria-label="File type"><option value="">All files</option><option>.scad</option><option>.stl</option></select>
+  <button id="gallery">Gallery</button><button id="upload">Upload</button><input id="picker" type="file" accept=".scad,.stl" hidden>
+ </div>
+ <div id="message" role="status"></div>
+ <div id="rows"></div>
+ <p>Renaming a design moves its SCAD and STL together. Delete removes only the selected file.</p>
+</dialog>
+<main>
+ <section>
+  <div class="bar"><b data-icon="code">Source</b><input id="name" aria-label="File name" maxlength="64">.scad<span class="space"></span><small id="state"></small></div>
+  <div class="tabs"><button id="sourceTab" aria-pressed="true">Code</button><button id="paramsTab">Parameters</button><button id="versionsTab">History</button></div>
+  <div id="params" class="panel" hidden></div><div id="versions" class="panel" hidden></div>
+  <div class="editor" id="editor"><pre id="numbers"></pre><pre id="highlight" aria-hidden="true"></pre><textarea wrap="off" id="code" spellcheck="false" aria-label="OpenSCAD code" autocapitalize="off"></textarea></div>
+  <footer><span id="position"></span><span class="space"></span>OpenSCAD</footer>
+ </section>
+ <section>
+  <div class="bar"><label class="live"><input type="checkbox" id="live" checked> Live</label><button id="preview" title="Ctrl or ⌘ + Enter" aria-keyshortcuts="Control+Enter Meta+Enter">Preview</button><button id="render" title="Ctrl or ⌘ + Shift + Enter" aria-keyshortcuts="Control+Shift+Enter Meta+Shift+Enter">Render</button><span class="space"></span><button id="measure" title="Pick two surface points" aria-pressed="false">Measure</button><button id="grid" data-icon="grid" title="Toggle grid" aria-pressed="true"></button><button id="wire" data-icon="wire" title="Wireframe" aria-pressed="false"></button><button id="fit" data-icon="fit" title="Reset view"></button></div>
+  <div id="view"><img id="png" alt="OpenSCAD live preview" hidden><div id="notice" role="status"></div><div class="tools"><button id="minus" data-icon="minus" title="Zoom out"></button><button id="home" data-icon="cube">Isometric</button><button id="plus" data-icon="plus" title="Zoom in"></button></div></div>
+  <details id="console"><summary>Console <span id="timing"></span></summary><pre id="log"></pre></details>
+  <footer><span id="status"></span><span class="space"></span><span id="size"></span></footer>
+ </section>
+</main>
+<script>
+const failure=error=>{
+ document.getElementById('notice').textContent='Editor error — '+error
+ console.error(error)
+}
+window.addEventListener('error',event=>failure(event.message))
+window.addEventListener('unhandledrejection',event=>failure(event.reason))
+import('/app.js?v=2').catch(failure)
+</script>
+</html>

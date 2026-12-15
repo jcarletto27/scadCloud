@@ -1,0 +1,725 @@
+const $=id=>document.getElementById(id)
+const icons={
+ folder:'M2 6V4H9L12 7H22V20H2ZM2 10H22',
+ plus:'M5 12H19M12 5V19',minus:'M5 12H19',
+ download:'M12 3V15M7 10L12 15 17 10M4 15V20H20V15',
+ save:'M4 3H16L21 8V21H4ZM8 3V9H16V3M8 21V14H17V21',
+ code:'M7 6L1 12 7 18M17 6L23 12 17 18M14 4L10 20',
+ cube:'M12 2L22 7.5V17L12 22 2 17V7.5ZM2 7.5L12 13 22 7.5M12 13V22',
+ grid:'M3 3H21V21H3ZM9 3V21M15 3V21M3 9H21M3 15H21',
+ wire:'M12 2L22 8 19 20H5L2 8ZM2 8H22L12 17ZM5 20L12 2 19 20Z',
+ fit:'M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15'
+}
+for(const el of document.querySelectorAll('[data-icon]')){
+ el.insertAdjacentHTML('afterbegin','<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="'+icons[el.dataset.icon]+'"/></svg>')
+}
+const code=$('code'), name=$('name'), files=$('files'), link=$('download')
+const view=$('view'), notice=$('notice')
+let project='',timer,revision=0,liveURL,manual=false,point,marker
+const prefix=()=>project?'/p/'+encodeURIComponent(project):''
+const draftKey=()=>'scadCloud:draft:'+project
+let dirty=false,current='',url,mesh,renderer,controls
+let T,STLLoader,scene,camera,material,grid,viewer
+const draw=()=>renderer?.render(scene,camera)
+function loadViewer(){
+ if(!viewer)viewer=initViewer().catch(error=>{viewer=null;throw error})
+ return viewer
+}
+async function initViewer(){
+ const [three,controlsModule,loader]=await Promise.all([
+   import('/three.js'),import('/controls.js'),import('/loader.js')
+ ])
+ T=three
+ STLLoader=loader.STLLoader
+ const {OrbitControls}=controlsModule
+ scene=new T.Scene()
+ camera=new T.PerspectiveCamera(35,1,.01,10000)
+ camera.up.set(0,0,1)
+ material=new T.MeshStandardMaterial({color:0x44cbb4,roughness:.52,metalness:.18})
+ grid=new T.GridHelper(400,40,0x667987,0x465564)
+ grid.rotation.x=Math.PI/2
+ grid.material.transparent=true
+ grid.material.opacity=.45
+ scene.add(grid,new T.HemisphereLight(0xf4ffff,0x849aba,1.45))
+ for(const [x,y,z,intensity] of [[-3,-5,8,2.2],[1,4,3,1.4]]){
+  const light=new T.DirectionalLight(0xffffff,intensity)
+  light.position.set(x,y,z)
+  scene.add(light)
+ }
+ try{
+  renderer=new T.WebGLRenderer({alpha:true,antialias:true})
+  renderer.setPixelRatio(Math.min(devicePixelRatio,2))
+  view.append(renderer.domElement)
+  controls=new OrbitControls(camera,renderer.domElement)
+  controls.addEventListener('change',draw)
+  new ResizeObserver(()=>{
+    camera.aspect=view.clientWidth/view.clientHeight
+    camera.updateProjectionMatrix()
+    renderer.setSize(view.clientWidth,view.clientHeight)
+    fit()
+  }).observe(view)
+ }catch{notice.textContent='Enable WebGL 2 for the 3D preview.'}
+}
+function fit(){
+ if(!mesh||!controls)return
+ const r=mesh.geometry.boundingSphere.radius
+ camera.near=r/1000
+ camera.far=r*1000
+ camera.updateProjectionMatrix()
+ controls.target.set(0,0,0)
+ camera.position.set(1,-1.45,1.25).setLength(4.35*r/Math.min(1,camera.aspect))
+ controls.update()
+ draw()
+}
+$('fit').onclick=$('home').onclick=fit
+for(const [id,factor] of [['plus',.8],['minus',1.25]]){
+ $(id).onclick=()=>{
+   if(!controls)return
+   camera.position.sub(controls.target).multiplyScalar(factor).add(controls.target)
+   controls.update()
+ }
+}
+for(const id of ['wire','grid']){
+ $(id).onclick=()=>{
+   if(!grid)return
+   const on=$(id).getAttribute('aria-pressed')!=='true'
+   $(id).setAttribute('aria-pressed',on)
+   if(id==='wire')material.wireframe=on
+   else grid.visible=on
+   draw()
+ }
+}
+function clear(){
+ invalidate()
+ showMesh()
+ resetMeasure()
+ if(mesh){scene.remove(mesh);mesh.geometry.dispose();mesh=null}
+ URL.revokeObjectURL(url)
+ link.removeAttribute('href')
+ $('size').textContent=''
+ notice.textContent=''
+ draw()
+}
+async function preview(bytes){
+ clear()
+ const ticket=revision
+ url=URL.createObjectURL(new Blob([bytes],{type:'model/stl'}))
+ link.href=url
+ link.download=name.value+'.stl'
+ $('status').textContent='Loading 3D viewer…'
+ try{await loadViewer()}catch(e){
+   if(ticket===revision){
+     notice.textContent='3D viewer unavailable. Use Preview for a PNG. '+e.message
+     $('status').textContent='STL ready for download'
+   }
+   return
+ }
+ if(ticket!==revision)return
+ const geometry=new STLLoader().parse(bytes)
+ geometry.center()
+ geometry.computeBoundingSphere()
+ const dimensions=geometry.boundingBox.getSize(new T.Vector3())
+ const pos=geometry.attributes.position
+ const a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3()
+ let volume=0
+ for(let i=0;i<pos.count;i+=3){
+   a.fromBufferAttribute(pos,i)
+   b.fromBufferAttribute(pos,i+1)
+   c.fromBufferAttribute(pos,i+2)
+   volume+=a.dot(b.cross(c))/6
+ }
+ $('size').textContent=dimensions.toArray().map(n=>+n.toFixed(2)).join(' × ')+' mm · '+(Math.abs(volume)/1000).toFixed(2)+' cm³'
+ grid.scale.setScalar(geometry.boundingSphere.radius/36)
+ grid.position.z=-dimensions.z/2-.001
+ mesh=new T.Mesh(geometry,material)
+ scene.add(mesh)
+ showMesh()
+ fit()
+ $('status').textContent='STL ready'
+ if(!renderer)notice.textContent='Enable WebGL 2 for the 3D preview.'
+}
+function sync(){
+ $('numbers').style.transform='translateY(-'+code.scrollTop+'px)'
+ $('highlight').style.transform='translate('+-code.scrollLeft+'px,'+-code.scrollTop+'px)'
+}
+function cursor(){
+ const lines=code.value.slice(0,code.selectionStart).split('\n')
+ $('position').textContent='Ln '+lines.length+', Col '+(lines.at(-1).length+1)
+}
+function highlight(){
+ const tokens=/\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\.|[^"\\])*"|\b(?:for|if|else|function|module|each|let|true|false|undef|include|use)\b|\$?\w+(?=\s*\()|\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g
+ const escape=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;')
+ let html='',end=0
+ for(const m of code.value.matchAll(tokens)){
+   const s=m[0]
+   const cls=s.startsWith('/')?'comment':s.startsWith('"')?'str':/^\d/.test(s)?'num':/^(for|if|else|function|module|each|let|true|false|undef|include|use)$/.test(s)?'keyword':'fn'
+   html+=escape(code.value.slice(end,m.index))+'<span class="'+cls+'">'+escape(s)+'</span>'
+   end=m.index+s.length
+ }
+ $('highlight').innerHTML=html+escape(code.value.slice(end))+'\n'
+ $('numbers').textContent=code.value.split('\n').map((_,i)=>i+1).join('\n')
+ sync()
+ cursor()
+}
+code.onscroll=sync
+document.onselectionchange=cursor
+code.onkeydown=e=>{
+ if(e.key==='Tab'){e.preventDefault();document.execCommand('insertText',false,'    ')}
+}
+function update(changed){
+ dirty=changed
+ $('state').textContent=dirty?'Unsaved':current?'Saved':'Example'
+ name.style.width=Math.max(5,name.value.length+1)+'ch'
+ highlight()
+ invalidate()
+ if(dirty){
+   saveDraft()
+   if($('live').checked&&code.value.trim())timer=setTimeout(()=>run('png',true),750)
+   link.removeAttribute('href')
+   $('status').textContent=mesh?'Previous render':'Ready to render'
+ }
+}
+name.oninput=code.oninput=()=>update(true)
+window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=true}}
+function lock(on){
+ for(const el of [$('live'),$('project'),$('export'),$('preview'),$('render'),files,$('manage'),$('create'),$('save')])el.disabled=on
+ code.readOnly=name.readOnly=on
+}
+async function request(path,options){
+ const res=await fetch(path,options)
+ if(!res.ok)throw Object.assign(new Error(await res.text()),{status:res.status})
+ return res
+}
+async function list(){
+ const names=await (await request(prefix()+'/files')).json()
+ files.replaceChildren(new Option('Open file…',''),...names.map(n=>new Option(n+'.scad',n)))
+ files.value=current
+ return names
+}
+const path=n=>prefix()+'/files/'+encodeURIComponent(n)
+async function open(n){
+ if(dirty&&!confirm('Discard unsaved changes?')){files.value=current;return}
+ lock(true)
+ try{
+   const base=n?path(n):'/example'
+   const source=await (await request(base+'.scad')).text()
+   if(dirty)dropDraft()
+   clear()
+   tab('source')
+   files.value=current=n
+   code.value=source
+   name.value=n||'flange'
+   update(false)
+   if($('live').checked){
+     lock(false)
+     run('png',true)
+     const ticket=revision
+     const enableDownload=()=>{
+       if(ticket!==revision)return
+       link.href=base+'.stl'
+       link.download=name.value+'.stl'
+     }
+     if(!n)enableDownload()
+     else request(prefix()+'/library').then(res=>res.json()).then(items=>{
+       if(items.some(e=>e.file===n+'.stl'))enableDownload()
+     }).catch(e=>log(e.message))
+   }else await preview(await (await request(base+'.stl')).arrayBuffer())
+ }catch(e){
+   files.value=current
+   $('status').textContent='Preview unavailable'
+   notice.textContent=e.status===404?'File unavailable. Save & render to generate an STL.':e.message
+ }finally{lock(false)}
+}
+files.onchange=()=>open(files.value)
+$('create').onclick=()=>{
+ if(dirty&&!confirm('Discard unsaved changes?'))return
+ clear()
+ tab('source')
+ files.value=current=''
+ name.value='untitled'
+ code.value=''
+ update(true)
+ name.select()
+}
+$('save').onclick=async()=>{
+ const n=name.value
+ if(!/^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,63}$/.test(n)){
+   notice.textContent='Start with a letter or digit. Use letters, digits, spaces, underscores or hyphens.'
+   name.focus()
+   return
+ }
+ lock(true)
+ tab('source')
+ try{
+   const create=n!==current&&!(await list()).includes(n)
+   if(n!==current&&!create&&!confirm('Overwrite '+n+'.scad?'))return
+   clear()
+   $('status').textContent='Saving and rendering…'
+   const res=await fetch(path(n)+'.scad',{method:'PUT',headers:{'Content-Type':'application/json',...(create?{'If-None-Match':'*'}:{})},body:JSON.stringify(code.value)})
+   if(!res.ok&&res.status!==422)throw Error(await res.text())
+   current=n
+   dropDraft()
+   report(res)
+   update(false)
+   if(res.ok)await preview(await res.arrayBuffer())
+   else{
+     $('status').textContent='Export failed'
+     notice.textContent=await res.text()
+     log(notice.textContent)
+   }
+   await list()
+ }catch(e){notice.textContent=e.message;$('status').textContent='Request failed'}
+ finally{lock(false)}
+}
+document.addEventListener('keydown',e=>{
+ if(library.open||e.isComposing||!(e.ctrlKey||e.metaKey))return
+ const action=e.key==='Enter'?(e.shiftKey?'render':'preview'):e.key.toLowerCase()==='s'?'save':null
+ if(!action)return
+ e.preventDefault()
+ if(!e.repeat)$(action).click()
+},true)
+
+const library=$('library'),message=$('message')
+let entries=[],working=false
+async function refresh(){
+ entries=await (await request(prefix()+'/library')).json()
+ await list()
+ renderRows()
+}
+async function operation(action){
+ if(working)return
+ working=true
+ library.querySelectorAll('button').forEach(el=>el.disabled=true)
+ message.textContent=''
+ try{await action()}catch(e){message.textContent=e.message}
+ finally{
+   working=false
+   library.querySelectorAll('button').forEach(el=>el.disabled=false)
+ }
+}
+library.oncancel=e=>{if(working)e.preventDefault()}
+$('manage').onclick=()=>{
+ library.showModal()
+ $('search').value=$('kind').value=''
+ $('search').focus()
+ operation(refresh)
+}
+$('closeFiles').onclick=()=>library.close()
+$('search').oninput=$('kind').onchange=renderRows
+function renderRows(){
+ const rows=$('rows')
+ thumbnails.disconnect()
+ rows.replaceChildren()
+ for(const {file,size,modified} of entries){
+   if(!file.endsWith($('kind').value)||!file.toLowerCase().includes($('search').value.toLowerCase()))continue
+   const row=document.createElement('div')
+   row.className='row'
+   const info=document.createElement('div'),meta=document.createElement('small')
+   info.textContent=file
+   meta.textContent=(size<1024?size+' B':(size/1024).toFixed(1)+' KiB')+' · '+new Date(modified).toLocaleString()
+   info.append(meta)
+   row.append(info)
+   if(rows.classList.contains('gallery')&&file.endsWith('.stl')){
+     const canvas=document.createElement('canvas')
+     canvas.dataset.src=path(file)
+     row.prepend(canvas)
+     thumbnails.observe(canvas)
+   }
+   function button(label,action){
+     const el=document.createElement('button')
+     el.textContent=label
+     el.onclick=()=>operation(action)
+     row.append(el)
+   }
+   const base=file.slice(0,file.lastIndexOf('.'))
+   const stl=file.endsWith('.stl')
+   button(stl?'Preview':'Open',async()=>{
+     if(!stl){library.close();return open(base)}
+     if(dirty&&!confirm('Discard unsaved changes and open this STL?'))return
+     const bytes=await (await request(path(file))).arrayBuffer()
+     tab('source')
+     files.value=current=''
+     code.value='import("'+file+'");\n'
+     name.value=base.slice(0,58)+'-model'
+     update(true)
+     await preview(bytes)
+     link.download=file
+     $('status').textContent='STL preview'
+     library.close()
+   })
+   const download=document.createElement('a')
+   download.href=path(file)
+   download.download=file
+   download.textContent='Download'
+   row.append(download)
+   button('Rename',async()=>{
+     const next=prompt('New name without extension. Existing import paths must be updated manually.',base)
+     if(!next||next===base)return
+     await request(path(file),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(next)})
+     if(current===base){
+       current=next
+       if(name.value===base)name.value=next
+       tab('source')
+       update(dirty)
+       link.download=next+'.stl'
+     }
+     await refresh()
+   })
+   button('Delete',async()=>{
+     if(!confirm('Permanently delete '+file+(stl?'':' and its history')+' from the server?'))return
+     await request(path(file),{method:'DELETE',headers:{'Content-Type':'application/json'}})
+     if(current===base){
+       if(stl){clear();$('status').textContent='STL deleted'}
+       else{current='';update(true)}
+     }
+     await refresh()
+   })
+   rows.append(row)
+ }
+ if(!rows.children.length){
+   const p=document.createElement('p')
+   p.textContent=entries.length?'No matching files.':'Upload a SCAD or STL file, or save a design to get started.'
+   rows.append(p)
+ }
+}
+$('upload').onclick=()=>$('picker').click()
+$('picker').onchange=()=>operation(async()=>{
+ const file=$('picker').files[0]
+ if(!file)return
+ $('picker').value=''
+ if(!/\.(scad|stl)$/i.test(file.name))throw Error('Choose a .scad or .stl file.')
+ const stl=/\.stl$/i.test(file.name)
+ if(file.size>(stl?32*1024*1024:512*1024))throw Error('Upload limit is 32 MiB for STL and 512 KiB for SCAD.')
+ const base=file.name.slice(0,file.name.lastIndexOf('.'))
+ const safe=base.replace(/[^a-zA-Z0-9 _-]/g,'_').replace(/^[^a-zA-Z0-9]+/,'').slice(0,64)
+ const n=safe===base?safe:prompt('Choose a compatible filename without extension',safe||'model')
+ if(!n)return
+ if(!/^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,63}$/.test(n))throw Error('Invalid filename')
+ message.textContent=stl?'Uploading…':'Uploading and rendering…'
+ const res=await fetch(path(n)+(stl?'.stl':'.scad'),{
+   method:'PUT',headers:{'Content-Type':stl?'model/stl':'application/json','If-None-Match':'*'},
+   body:stl?file:JSON.stringify(await file.text())
+ })
+ message.textContent=res.ok?'Uploaded '+n+(stl?'.stl':'.scad and generated STL'):(res.status===422?'Source saved. Export failed. ':'')+await res.text()
+ if(res.ok)await res.body?.cancel()
+ $('search').value=$('kind').value=''
+ await refresh()
+})
+
+function invalidate(){
+ revision++
+ clearTimeout(timer)
+}
+function showMesh(){
+ URL.revokeObjectURL(liveURL)
+ $('png').hidden=true
+ view.classList.remove('showPNG')
+ $('size').hidden=false
+ for(const id of ['grid','wire','fit','measure'])$(id).disabled=!mesh
+}
+function log(text){
+ const output=$('log')
+ output.textContent=(output.textContent+'\n'+text.trim()).slice(-16000)
+ output.scrollTop=output.scrollHeight
+}
+function report(res){
+ const time=res.headers.get('X-Render-Ms')
+ if(!time)return
+ $('timing').textContent=time+' ms'
+ const raw=atob(res.headers.get('X-Render-Log')||'')
+ const text=new TextDecoder().decode(Uint8Array.from(raw,c=>c.charCodeAt(0)))
+ log(new Date().toLocaleTimeString()+' · '+time+' ms\n'+text)
+}
+async function run(format,auto=false){
+ if(manual||code.readOnly)return
+ invalidate()
+ const ticket=revision
+ const label=format==='png'?'Preview':format.toUpperCase()
+ if(!auto){
+   manual=true
+   lock(true)
+ }
+ notice.textContent=''
+ $('status').textContent=label+'…'
+ try{
+   let res
+   for(let attempt=0;attempt<100;attempt++){
+     if(ticket!==revision)return
+     res=await fetch(prefix()+'/render/'+format,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(code.value)})
+     if(res.status!==409)break
+     await new Promise(done=>setTimeout(done,350))
+   }
+   if(ticket!==revision)return
+   report(res)
+   if(!res.ok)throw Error(await res.text())
+   const bytes=await res.arrayBuffer()
+   if(ticket!==revision)return
+   if(format==='png'){
+     const image=new Image()
+     const src=URL.createObjectURL(new Blob([bytes],{type:'image/png'}))
+     image.src=src
+     try{await image.decode()}catch{
+       URL.revokeObjectURL(src)
+       throw Error('OpenSCAD returned an unreadable preview image.')
+     }
+     if(ticket!==revision){URL.revokeObjectURL(src);return}
+     resetMeasure()
+     URL.revokeObjectURL(liveURL)
+     liveURL=src
+     $('png').src=liveURL
+     $('png').hidden=false
+     view.classList.add('showPNG')
+     $('size').hidden=true
+     for(const id of ['grid','wire','fit','measure'])$(id).disabled=true
+     $('status').textContent='OpenCSG preview · Render for interactive 3D'
+   }else if(format==='stl')await preview(bytes)
+   else{
+     const a=document.createElement('a')
+     a.href=URL.createObjectURL(new Blob([bytes]))
+     a.download=(name.value||'model')+'.'+format
+     a.click()
+     setTimeout(()=>URL.revokeObjectURL(a.href),10000)
+     $('status').textContent=label+' exported'
+   }
+ }catch(e){
+   if(ticket!==revision)return
+   $('status').textContent=label+' failed'
+   notice.textContent=e.message
+   log(e.message)
+ }finally{
+   if(!auto){manual=false;lock(false)}
+ }
+}
+$('live').onchange=()=>{
+ invalidate()
+ if($('live').checked)run('png',true)
+ else{
+   showMesh()
+   notice.textContent=''
+   $('status').textContent=mesh?'Last 3D render':'Choose Render for 3D'
+ }
+}
+$('preview').onclick=()=>run('png')
+$('render').onclick=()=>run('stl')
+$('export').onchange=e=>{
+ const value=e.target.value.toLowerCase()
+ e.target.value=''
+ if(value)run(value)
+}
+
+function resetMeasure(){
+ if(marker){scene.remove(marker);marker.geometry.dispose();marker.material.dispose();marker=null}
+ point=null
+ $('measure').setAttribute('aria-pressed','false')
+ draw()
+}
+$('measure').onclick=()=>{
+ if(!mesh||!renderer)return
+ if($('measure').getAttribute('aria-pressed')==='true'){
+   resetMeasure()
+   $('status').textContent='STL ready'
+   return
+ }
+ $('measure').setAttribute('aria-pressed','true')
+ $('status').textContent='Pick two surface points'
+}
+view.addEventListener('click',event=>{
+ if(!mesh||event.target!==renderer?.domElement||$('measure').getAttribute('aria-pressed')!=='true')return
+ const rect=view.getBoundingClientRect()
+ const ray=new T.Raycaster()
+ ray.setFromCamera(new T.Vector2(2*(event.clientX-rect.left)/rect.width-1,1-2*(event.clientY-rect.top)/rect.height),camera)
+ const hit=ray.intersectObject(mesh)[0]
+ if(!hit)return
+ if(point){
+   $('status').textContent=point.distanceTo(hit.point).toFixed(3)+' mm'
+   resetMeasure()
+ }else{
+   point=hit.point
+   marker=new T.Mesh(new T.SphereGeometry(mesh.geometry.boundingSphere.radius*.016),new T.MeshBasicMaterial({color:0xffac4c}))
+   marker.position.copy(point)
+   scene.add(marker)
+   draw()
+   $('status').textContent='Pick the second point'
+ }
+})
+
+function tab(which){
+ for(const id of ['source','params','versions']){
+   $(id+'Tab').setAttribute('aria-pressed',String(id===which))
+   $(id==='source'?'editor':id).hidden=id!==which
+ }
+ if(which==='source')sync()
+ if(which==='params')customize()
+ if(which==='versions')historyList()
+}
+for(const id of ['source','params','versions'])$(id+'Tab').onclick=()=>tab(id)
+function customize(){
+ const panel=$('params')
+ panel.replaceChildren()
+ const lines=code.value.split('\n')
+ let comment=false,depth=0
+ lines.forEach((line,index)=>{
+   if(line.includes('/*'))comment=true
+   if(comment){if(line.includes('*/'))comment=false;return}
+   const nested=depth>0
+   const clean=line.replace(/"[^"]*"/g,'').split('//')[0]
+   depth+=clean.split('{').length-clean.split('}').length
+   if(nested)return
+   const m=/^([ \t]*[\w$]+\s*=\s*)(-?\d+(?:\.\d+)?|true|false|"[^"\\]*")(\s*;\s*(?:\/\/\s*(?:\[([^\]]+)\])?.*)?)$/.exec(line)
+   if(!m)return
+   const label=document.createElement('label')
+   const title=document.createElement('span')
+   const key=m[1].split('=')[0].trim()
+   title.textContent=key
+   const value=m[2],spec=m[4]||'',range=spec.split(':').map(Number)
+   const str=value.startsWith('"')
+   const input=document.createElement(spec.includes(',')?'select':'input')
+   if(input.tagName==='SELECT'){
+     for(const item of spec.split(',')){
+       const [v,caption]=item.trim().split(':')
+       input.add(new Option(caption||v,v))
+     }
+     input.value=str?JSON.parse(value):value
+   }else if(['true','false'].includes(value)){
+     input.type='checkbox'
+     input.checked=value==='true'
+   }else if(str){input.value=JSON.parse(value)}
+   else{
+     if([2,3].includes(range.length)&&range.every(Number.isFinite)){
+       input.type='range'
+       input.min=range[0]
+       input.max=range.at(-1)
+       input.step=range.length===3?range[1]:1
+       title.textContent=key+' · '+value
+     }else{input.type='number';input.step='any'}
+     input.value=value
+   }
+   input.oninput=()=>{
+     if(code.readOnly||(!str&&input.value===''))return
+     const v=input.type==='checkbox'?String(input.checked):str?JSON.stringify(input.value):input.value
+     if(input.type==='range')title.textContent=key+' · '+v
+     lines[index]=m[1]+v+m[3]
+     code.value=lines.join('\n')
+     update(true)
+   }
+   label.append(title,input)
+   panel.append(label)
+ })
+ if(!panel.children.length)panel.textContent='Add a literal assignment at the start of a line, such as width = 20; // [1:100]'
+}
+async function historyList(){
+ const panel=$('versions'),file=current
+ if(!file){panel.textContent='Save your design to begin tracking versions.';return}
+ const base=prefix()+'/history/'+encodeURIComponent(file)
+ panel.textContent='Loading…'
+ try{
+   const times=await (await request(base)).json()
+   if(file!==current)return
+   panel.textContent=times.length?'Restore a previous version as an unsaved draft.':'No previous versions yet.'
+   for(const stamp of times){
+     const button=document.createElement('button')
+     button.textContent='Restore · '+new Date(Number(stamp)).toLocaleString()
+     button.onclick=async()=>{
+       if(dirty&&!confirm('Replace unsaved changes?'))return
+       lock(true)
+       try{
+         code.value=await (await request(base+'/'+stamp)).text()
+         name.value=file
+         tab('source')
+         update(true)
+       }catch(e){panel.textContent=e.message}finally{lock(false)}
+     }
+     panel.append(button)
+   }
+ }catch(e){panel.textContent=e.message}
+}
+function saveDraft(){
+ try{localStorage.setItem(draftKey(),JSON.stringify({name:name.value,code:code.value,current}))}
+ catch{$('state').textContent='Draft storage unavailable'}
+}
+function dropDraft(){
+ try{localStorage.removeItem(draftKey())}catch{}
+}
+function recover(){
+ let draft
+ try{draft=JSON.parse(localStorage.getItem(draftKey()))}catch{return}
+ if(!draft)return
+ if(!confirm('Recover unsaved changes to '+draft.name+'.scad?')){dropDraft();return}
+ clear()
+ files.value=current=draft.current
+ name.value=draft.name
+ code.value=draft.code
+ update(true)
+}
+async function loadProjects(next){
+ const select=$('project')
+ const names=await (await request('/projects',next?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(next)}:{})).json()
+ select.replaceChildren(new Option('Default',''),...names.map(n=>new Option(n,n)),new Option('+ New project…','+'))
+ select.value=next||project
+}
+$('project').onchange=async e=>{
+ let next=e.target.value
+ e.target.value=project
+ lock(true)
+ try{
+   if(next==='+'){
+     next=prompt('Project folder name')
+     if(!next)return
+     await loadProjects(next)
+   }
+   project=next
+   $('project').value=next
+   dirty=false
+   clear()
+   current=''
+   code.value=''
+   name.value='untitled'
+   tab('source')
+   await list()
+   await open('')
+   recover()
+ }catch(e){notice.textContent=e.message}finally{lock(false)}
+}
+
+let thumbRenderer,queue=Promise.resolve()
+const thumbnails=typeof IntersectionObserver==='undefined'?{disconnect(){},observe(){}}:new IntersectionObserver(items=>{
+ for(const item of items){
+   if(!item.isIntersecting)continue
+   const canvas=item.target
+   thumbnails.unobserve(canvas)
+   queue=queue.then(async()=>{
+     if(!canvas.isConnected||!library.open)return
+     await loadViewer()
+     const bytes=await (await request(canvas.dataset.src)).arrayBuffer()
+     if(!canvas.isConnected)return
+     const geometry=new STLLoader().parse(bytes)
+     geometry.center()
+     geometry.computeBoundingSphere()
+     const radius=geometry.boundingSphere.radius
+     const world=new T.Scene()
+     const sun=new T.DirectionalLight(0xffffff,2.6)
+     sun.position.set(-2,-3,5)
+     world.add(new T.Mesh(geometry,material),new T.AmbientLight(0xffffff,1.2),sun)
+     const eye=new T.PerspectiveCamera(36,2,radius/100,10*radius)
+     eye.up.set(0,0,1)
+     eye.position.set(1,-1.5,1.3).setLength(radius*3.4)
+     eye.lookAt(0,0,0)
+     thumbRenderer??=new T.WebGLRenderer({alpha:true,antialias:true})
+     thumbRenderer.setSize(400,200)
+     thumbRenderer.render(world,eye)
+     canvas.width=400
+     canvas.height=200
+     canvas.getContext('2d').drawImage(thumbRenderer.domElement,0,0)
+     geometry.dispose()
+   }).catch(()=>{canvas.replaceWith('Thumbnail unavailable')})
+ }
+})
+$('gallery').onclick=()=>{
+ const enabled=$('rows').classList.toggle('gallery')
+ $('gallery').textContent=enabled?'List':'Gallery'
+ $('kind').value=enabled?'.stl':''
+ renderRows()
+}
+lock(true)
+try{await open('');recover();await loadProjects();await list()}
+catch(e){notice.textContent=e.message;lock(false)}

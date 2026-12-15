@@ -1,0 +1,24 @@
+# Local credentials and environment overrides
+.env
+.env.*
+!.env.example
+!.env.*.example
+/.aws/
+
+# Installed dependencies and test output
+node_modules/
+coverage/
+.nyc_output/
+*.log
+
+# Local projects, revision history and generated sample mesh
+/data/
+/public/example.stl
+
+# Editor and OS files
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db

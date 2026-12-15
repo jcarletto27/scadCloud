@@ -1,0 +1,83 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {setTimeout as wait} from 'node:timers/promises'
+
+// Exercise the actual editor without any 3D modules or a graphics context.
+test('tabs, history restore, live PNG and browser-safe preview shortcuts',async()=>{
+ class Element{
+   constructor(tag){
+     this.tagName=tag.toUpperCase()
+     this.value=this.textContent=''
+     this.style={}
+     this.children=[]
+     this.classList={add(){},remove(){}}
+   }
+   append(...items){this.children.push(...items)}
+   replaceChildren(...items){this.children=items}
+   add(item){this.append(item)}
+   setAttribute(key,value){this[key]=value}
+   removeAttribute(key){delete this[key]}
+   addEventListener(){}
+   click(){if(!this.disabled)return this.onclick()}
+ }
+ const ui={},keys={},requests=[]
+ const html=readFileSync('public/index.html','utf8')
+ for(const [,tag,id] of html.matchAll(/<(\w+)[^>]+id="(\w+)"/g))ui[id]=new Element(tag)
+ globalThis.document={
+   getElementById:id=>ui[id],querySelectorAll:()=>[],createElement:t=>new Element(t),
+   addEventListener:(type,handler)=>{keys[type]=handler}
+ }
+ globalThis.window=globalThis
+ globalThis.Image=class{async decode(){assert.match(this.src,/^blob:/)}}
+ globalThis.Option=class{}
+ globalThis.localStorage={setItem(){},getItem(){},removeItem(){}}
+ globalThis.fetch=async(uri,opts)=>{
+   if(uri==='/render/png'){
+     requests.push(JSON.parse(opts.body))
+     return new Response('PNG')
+   }
+   if(uri==='/example.scad')return new Response(readFileSync('public/example.scad'))
+   if(uri==='/files/saved.scad')return new Response('cube(2);')
+   if(uri==='/history/saved')return new Response('[ "1700000000000" ]')
+   if(uri==='/history/saved/1700000000000')return new Response('cube(1);')
+   return new Response('[]')
+ }
+ ui.live.checked=true
+ const source=readFileSync('public/app.js').toString('base64')
+ await import('data:text/javascript;base64,'+source)
+ await wait(10)
+ assert.equal(ui.png.hidden,false)
+ assert.equal(requests.length,1)
+ ui.paramsTab.click()
+ assert.equal(ui.editor.hidden,true)
+ assert.equal(ui.params.hidden,false)
+ assert.equal(ui.params.children.length,5)
+ const slider=ui.params.children[1].children[1]
+ slider.value='75'
+ slider.oninput()
+ await wait(850)
+ assert.match(requests.at(-1),/diameter = 75;/)
+ assert.equal(ui.params.hidden,false)
+ ui.versionsTab.click()
+ assert.equal(ui.versions.hidden,false)
+ assert.match(ui.versions.textContent,/Save your design/)
+ ui.sourceTab.click()
+ assert.equal(ui.editor.hidden,false)
+ let prevented=false
+ keys.keydown({key:'F5',preventDefault(){prevented=true}})
+ assert.equal(prevented,false)
+ keys.keydown({key:'Enter',ctrlKey:true,preventDefault(){prevented=true}})
+ await wait(10)
+ assert.ok(prevented)
+ assert.equal(requests.length,3)
+ globalThis.confirm=()=>true
+ ui.live.checked=false
+ ui.files.value='saved'
+ await ui.files.onchange()
+ ui.versionsTab.click()
+ await wait(10)
+ await ui.versions.children[0].click()
+ assert.equal(ui.code.value,'cube(1);')
+ assert.equal(ui.editor.hidden,false)
+})

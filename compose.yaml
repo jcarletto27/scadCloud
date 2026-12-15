@@ -1,0 +1,19 @@
+services:
+  studio:
+    build: .
+    image: scadcloud:local
+    environment:
+      SCAD_PASSWORD: "${SCAD_PASSWORD:?Set SCAD_PASSWORD in .env}"
+    ports:
+      - "${STUDIO_BIND:-127.0.0.1}:${STUDIO_PORT:-8080}:8080"
+    volumes:
+      - models:/data
+    mem_limit: 2g
+    pids_limit: 128
+    init: true
+    logging:
+      driver: local
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  models:

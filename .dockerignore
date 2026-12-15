@@ -1,0 +1,8 @@
+*
+!package*.json
+!public/
+!public/**
+!server.mjs
+public/example.stl
+!features.mjs
+!preview-check.mjs
