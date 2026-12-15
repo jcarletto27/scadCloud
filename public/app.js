@@ -18,6 +18,8 @@ const view=$('view'), notice=$('notice')
 let project='',timer,revision=0,liveURL,manual=false,point,marker
 const prefix=()=>project?'/p/'+encodeURIComponent(project):''
 const draftKey=()=>'scadCloud:draft:'+project
+const sessionFlows=new Map()
+let flowObject,flowData
 let dirty=false,current='',url,mesh,renderer,controls
 let T,STLLoader,scene,camera,material,grid,viewer
 const draw=()=>renderer?.render(scene,camera)
@@ -61,8 +63,8 @@ async function initViewer(){
  }catch{notice.textContent='Enable WebGL 2 for the 3D preview.'}
 }
 function fit(){
- if(!mesh||!controls)return
- const r=mesh.geometry.boundingSphere.radius
+ if(!(flowObject||mesh)||!controls)return
+ const r=(flowObject||mesh).geometry.boundingSphere.radius
  camera.near=r/1000
  camera.far=r*1000
  camera.updateProjectionMatrix()
@@ -90,6 +92,7 @@ for(const id of ['wire','grid']){
  }
 }
 function clear(){
+ removeFlow()
  invalidate()
  showMesh()
  resetMeasure()
@@ -514,7 +517,7 @@ function resetMeasure(){
  draw()
 }
 $('measure').onclick=()=>{
- if(!mesh||!renderer)return
+ if(flowObject||!mesh||!renderer)return
  if($('measure').getAttribute('aria-pressed')==='true'){
    resetMeasure()
    $('status').textContent='STL ready'
@@ -544,15 +547,18 @@ view.addEventListener('click',event=>{
 })
 
 function tab(which){
- for(const id of ['source','params','versions']){
+ if(which!=='simulate')removeFlow()
+
+ for(const id of ['source','params','versions','simulate']){
    $(id+'Tab').setAttribute('aria-pressed',String(id===which))
    $(id==='source'?'editor':id).hidden=id!==which
  }
+ if(which==='simulate')savedFlows()
  if(which==='source')sync()
  if(which==='params')customize()
  if(which==='versions')historyList()
 }
-for(const id of ['source','params','versions'])$(id+'Tab').onclick=()=>tab(id)
+for(const id of ['source','params','versions','simulate'])$(id+'Tab').onclick=()=>tab(id)
 function customize(){
  const panel=$('params')
  panel.replaceChildren()
@@ -723,3 +729,190 @@ $('gallery').onclick=()=>{
 lock(true)
 try{await open('');recover();await loadProjects();await list()}
 catch(e){notice.textContent=e.message;lock(false)}
+
+function removeFlow(){
+ if(!flowObject)return
+ $('patchKey').hidden=true
+ $('inspectAir').textContent='Inspect volume'
+ scene.remove(flowObject)
+ flowObject.geometry.dispose()
+ flowObject.material.dispose()
+ flowObject=null
+ if(mesh)mesh.visible=true
+ $('flowView').value='model'
+ $('flowScale').hidden=true
+ fit()
+ draw()
+}
+function displayFlow(){
+ const field=$('flowView').value
+ removeFlow()
+ $('flowView').value=field
+ if(field==='model'||!flowData)return
+ resetMeasure()
+ showMesh()
+ if(mesh)mesh.visible=false
+ const geometry=new T.BufferGeometry()
+ const scale=$('flowScale')
+ scale.hidden=field==='lines'
+ if(field==='lines'){
+   const xyz=[]
+   for(const line of flowData.lines){
+     for(let i=1;i<line.length;i++)xyz.push(...line[i-1],...line[i])
+   }
+   if(!xyz.length){
+     if(mesh)mesh.visible=true
+     $('flowState').textContent='No inlet streamlines in this frame'
+     draw()
+     return
+   }
+   geometry.setAttribute('position',new T.Float32BufferAttribute(xyz,3))
+   flowObject=new T.LineSegments(geometry,new T.LineBasicMaterial({color:0x68ffe3}))
+ }else{
+   const values=flowData[field]
+   const lo=values.reduce((a,b)=>Math.min(a,b)),hi=values.reduce((a,b)=>Math.max(a,b))
+   const colors=[],color=new T.Color()
+   for(const v of values)colors.push(...color.setHSL((1-(v-lo)/(hi-lo||1))*2/3,1,.5).toArray())
+   geometry.setAttribute('position',new T.Float32BufferAttribute(flowData.points,3))
+   geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+   geometry.setIndex(flowData.index)
+   flowObject=new T.Mesh(geometry,new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide}))
+   scale.replaceChildren(...[lo,hi].map(v=>{
+     const el=document.createElement('span')
+     el.textContent=v.toFixed(2)
+     return el
+   }))
+ }
+ geometry.scale(1000,1000,1000)
+ geometry.center()
+ geometry.computeBoundingSphere()
+ scene.add(flowObject)
+ fit()
+ if(field!=='lines'&&controls){
+   camera.position.set(0,-camera.position.length(),0)
+   controls.update()
+ }
+ draw()
+}
+$('flowView').onchange=displayFlow
+
+function savedFlows(row,key='scadCloud:flows:'+project){
+ let rows=sessionFlows.get(key)
+ if(!rows){
+   try{
+     const stored=JSON.parse(localStorage.getItem(key)||'[]')
+     if(Array.isArray(stored))rows=stored.filter(Array.isArray)
+   }catch{}
+   rows??=[]
+ }
+ if(row){
+   rows.unshift(row)
+   rows=rows.slice(0,100)
+   try{
+     localStorage.setItem(key,JSON.stringify(rows))
+     sessionFlows.delete(key)
+   }catch{
+     sessionFlows.set(key,rows)
+   }
+ }
+ if(key!=='scadCloud:flows:'+project)return
+ $('flowRows').replaceChildren()
+ for(const values of rows){
+   const tr=document.createElement('tr')
+   for(const v of values){
+     const td=document.createElement('td')
+     td.textContent=typeof v==='number'?v.toFixed(2):v
+     tr.append(td)
+   }
+   $('flowRows').append(tr)
+ }
+}
+async function simulate(mode){
+ if(code.readOnly||!$('flowPressure').reportValidity())return
+ const state=$('flowState'),log=$('flowLog'),cancel=$('cancelFlow')
+ const grade=$('flowMesh').value,pressure=Number($('flowPressure').value)
+ const label=[name.value,mode,grade,pressure+' PSIA',new Date().toLocaleString()].join(' · ')
+ const key='scadCloud:flows:'+project
+ $('volume').disabled=$('solve').disabled=true
+ $('inspectAir').hidden=$('airFile').hidden=$('flowFields').hidden=true
+ removeFlow()
+ log.textContent=''
+ state.textContent='Rendering current design…'
+ try{
+   const model=await request(prefix()+'/render/stl',{
+     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(code.value)
+   })
+   const job=await request('/cfd/'+mode+'/'+grade+'/'+pressure+'psia',{
+     method:'POST',headers:{'Content-Type':'model/stl'},body:await model.arrayBuffer()
+   })
+   const path='/cfd/'+(await job.json()).id
+   cancel.disabled=false
+   cancel.onclick=async()=>{
+     try{await request(path,{method:'DELETE'})}catch(e){state.textContent=e.message}
+   }
+   for(;;){
+     const data=await (await request(path)).json()
+     log.textContent=data.log
+     log.scrollTop=log.scrollHeight
+     const step=data.log.match(/^(Stage: .*|Time = .*)$/gm)?.at(-1)
+     state.textContent=data.state==='running'?step||'Starting worker…':data.state
+     if(data.state==='complete')break
+     if(data.state!=='running')return
+     await new Promise(resolve=>setTimeout(resolve,1000))
+   }
+   $('airFile').href=path+'/fluid.stl'
+   $('inspectAir').hidden=$('airFile').hidden=false
+   if(mode==='volume')return
+   flowData=await (await request(path+'/result.json')).json()
+   savedFlows([label,...flowData.metrics],key)
+   $('sliceFile').href=path+'/slice.vtp'
+   $('lineFile').href=path+'/lines.vtp'
+   $('flowFields').hidden=false
+   state.textContent=label+' · '+(mode==='pulse'?(flowData.time*1000).toFixed(2)+' ms':'iteration '+flowData.time)
+   await loadViewer()
+   $('flowView').value='p'
+   if(!$('simulate').hidden)displayFlow()
+ }catch(e){state.textContent=e.message}
+ finally{
+   cancel.disabled=true
+   $('volume').disabled=$('solve').disabled=false
+ }
+}
+$('solve').onclick=()=>simulate($('flowMode').value)
+$('volume').onclick=()=>simulate('volume')
+$('flowMode').onchange=()=>{
+ $('pressureKind').textContent=$('flowMode').value==='pulse'?'Peak static PSI (abs)':'Inlet total PSI (abs)'
+}
+$('inspectAir').onclick=async()=>{
+ if(!$('patchKey').hidden){removeFlow();return}
+ try{
+   const href=$('airFile').href
+   const bytes=await (await request(href)).arrayBuffer()
+   await loadViewer()
+   if($('simulate').hidden||$('airFile').hidden||href!==$('airFile').href)return
+   const geometry=new STLLoader().parse(bytes)
+   geometry.computeBoundingBox()
+   const z=geometry.boundingBox.max.z
+   const pos=geometry.attributes.position
+   const colors=[]
+   for(let i=0;i<pos.count;i+=3){
+     const h=(pos.getZ(i)+pos.getZ(i+1)+pos.getZ(i+2))/3
+     const rgba=h<1e-5?[.02,.4,1,1]:h>z-1e-5?[1,.3,.01,1]:[.65,.8,.9,.15]
+     colors.push(...rgba,...rgba,...rgba)
+   }
+   geometry.setAttribute('color',new T.Float32BufferAttribute(colors,4))
+   geometry.center()
+   geometry.computeBoundingSphere()
+   removeFlow()
+   resetMeasure()
+   showMesh()
+   if(mesh)mesh.visible=false
+   flowObject=new T.Mesh(geometry,new T.MeshBasicMaterial({
+     vertexColors:true,side:T.DoubleSide,transparent:true,depthWrite:false
+   }))
+   scene.add(flowObject)
+   $('patchKey').hidden=false
+   $('inspectAir').textContent='Return to model'
+   fit()
+ }catch(e){$('flowState').textContent=e.message}
+}

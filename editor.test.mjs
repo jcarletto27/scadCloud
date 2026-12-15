@@ -49,7 +49,16 @@ test('tabs, history restore, live PNG and browser-safe preview shortcuts',async(
  await wait(10)
  assert.equal(ui.png.hidden,false)
  assert.equal(requests.length,1)
+ const storage=globalThis.localStorage
+ globalThis.localStorage={getItem(){throw Error('Storage disabled')}}
+ ui.simulateTab.click()
+ globalThis.localStorage=storage
+ assert.equal(ui.simulate.hidden,false)
+ ui.flowMode.value='pulse'
+ ui.flowMode.onchange()
+ assert.match(ui.pressureKind.textContent,/static/)
  ui.paramsTab.click()
+ assert.equal(ui.simulate.hidden,true)
  assert.equal(ui.editor.hidden,true)
  assert.equal(ui.params.hidden,false)
  assert.equal(ui.params.children.length,5)

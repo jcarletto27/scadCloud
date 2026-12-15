@@ -15,5 +15,12 @@ services:
       driver: local
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+  cfd:
+    build: ./cfd
+    init: true
+    mem_limit: 4g
+    pids_limit: 256
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
 volumes:
   models:

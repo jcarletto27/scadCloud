@@ -34,6 +34,19 @@ export async function handle(req,res){
      res.setHeader('WWW-Authenticate','Basic realm="scadCloud"')
      return send(401,'Sign in to scadCloud')
    }
+   if(path.startsWith('/cfd/')){
+     const upload=req.method==='POST' && /^\/cfd\/(steady|pulse|volume)\/(coarse|medium|fine)\/\d{5}psia$/.test(path)
+     const asset=req.method==='GET' && /^\/cfd\/[a-f0-9]{32}(\/(fluid\.stl|result\.json|slice\.vtp|lines\.vtp))?$/.test(path)
+     const cancel=req.method==='DELETE' && /^\/cfd\/[a-f0-9]{32}$/.test(path)
+     if(!upload&&!asset&&!cancel)return send(400,'Invalid simulation request')
+     if(upload && req.headers['content-type']!=='model/stl')return send(415,'Expected model/stl')
+     try{
+       const response=await fetch('http://cfd:8000'+path,{
+         method:req.method,body:upload?req:undefined,duplex:'half',signal:AbortSignal.timeout(60000)
+       })
+       return send(response.status,Buffer.from(await response.arrayBuffer()),response.headers.get('content-type'))
+     }catch{return send(503,'CFD worker unavailable')}
+   }
    if(path==='/projects')return await projects(root,req,send)
    let dir=root
    const project=/^\/p\/([^/]+)(\/.*)$/.exec(path)

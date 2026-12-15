@@ -91,3 +91,10 @@ header{flex-wrap:wrap;padding-block:8px}
 #files{max-width:15vw}
 @media(max-width:1120px){#files{display:none}}
 @media(max-width:850px){header select{max-width:29vw}.bar{overflow-x:auto}.bar button{padding:5px}.tabs{padding:2px 8px}footer{overflow:auto;white-space:nowrap}#console[open]{position:absolute;bottom:26px;width:100%;z-index:4}section{position:relative}}
+.tabs{overflow-x:auto}
+#simulate p,#simulate table,#flowLog{font-size:12px;line-height:1.5}
+#simulate a,#flowState{color:var(--mint)}
+#simulate td,#simulate th{padding:6px;border-bottom:1px solid var(--border);text-align:right}
+#simulate td:first-child{min-width:110px;text-align:left}
+#flowLog{position:static;padding:6px;color:#b5c5d5;max-height:155px;overflow:auto}
+#flowScale{display:flex;justify-content:space-between;padding:6px 0;border-bottom:7px solid;border-image:linear-gradient(to right,blue,cyan,lime,yellow,red) 1}

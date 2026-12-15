@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>scadCloud</title>
-<link rel="stylesheet" href="/style.css?v=2">
+<link rel="stylesheet" href="/style.css?v=4">
 <script type="importmap">{"imports":{"three":"/three.js"}}</script>
 <header>
  <strong><svg viewBox="0 0 32 32"><path fill="#67e7c8" d="M16 1 31 9 16 17 1 9Z"/><path fill="#3fbda6" d="M1 13 16 21 31 13V18L16 26 1 18Z"/><path fill="#26877c" d="M1 21 16 29 31 21V25L16 33 1 25Z"/></svg>scadCloud</strong>
@@ -30,7 +30,32 @@
 <main>
  <section>
   <div class="bar"><b data-icon="code">Source</b><input id="name" aria-label="File name" maxlength="64">.scad<span class="space"></span><small id="state"></small></div>
-  <div class="tabs"><button id="sourceTab" aria-pressed="true">Code</button><button id="paramsTab">Parameters</button><button id="versionsTab">History</button></div>
+  <div class="tabs"><button id="sourceTab" aria-pressed="true">Code</button><button id="paramsTab">Parameters</button><button id="versionsTab">History</button><button id="simulateTab">Simulate</button></div>
+  <div class="panel" id="simulate" hidden>
+    <strong>Air flow · +Z</strong>
+    <p>The entire design is used. Every open bore at Z = 0 mm feeds the flow. The outlet plane sits 60 mm past the model.</p>
+    <label>Solver<select id="flowMode"><option value="steady">Steady-State</option><option value="pulse">Transient · 1 ms pulse</option></select></label>
+    <label><span id="pressureKind">Inlet total PSI (abs)</span><input id="flowPressure" type="number" min="21000" max="70000" step="1" value="21000" required></label>
+    <p>21,000–70,000 PSI absolute. The ideal-air model is unvalidated at these pressures. Results may be unreliable or the solver may fail.</p>
+    <label>Mesh<select id="flowMesh"><option>coarse</option><option>medium</option><option>fine</option></select></label>
+    <button id="volume">Generate Fluid Volume</button>
+    <button id="solve">Run Simulation</button>
+    <button id="cancelFlow" disabled>Cancel</button>
+    <div id="flowState" role="status"></div>
+    <pre id="flowLog"></pre>
+    <a id="airFile" download="fluid.stl" hidden>Fluid STL</a>
+    <button id="inspectAir" hidden>Inspect volume</button>
+    <p id="patchKey" hidden>Blue inlet · orange outlet · translucent walls. Rotate to check all openings before running.</p>
+    <div id="flowFields" hidden>
+      <a id="sliceFile" download="slice.vtp">Slice VTP</a>
+      <a id="lineFile" download="lines.vtp">Streamlines VTP</a>
+      <label>Viewport<select id="flowView"><option value="p">Pressure · Pa</option><option value="speed">Speed · m/s</option><option value="lines">3D streamlines</option><option value="model">Model</option></select></label>
+      <div id="flowScale"></div>
+    </div>
+    <h3>Saved runs</h3>
+    <p>Sampled peaks · pressures in Pa, speed in m/s, turbulence k in m²/s². Check residuals before comparing runs.</p>
+    <div style="overflow:auto"><table><thead><tr><th>Run</th><th>Outlet speed</th><th>Inlet gauge</th><th>Wall abs</th><th>Δp</th><th>k</th></tr></thead><tbody id="flowRows"></tbody></table></div>
+  </div>
   <div id="params" class="panel" hidden></div><div id="versions" class="panel" hidden></div>
   <div class="editor" id="editor"><pre id="numbers"></pre><pre id="highlight" aria-hidden="true"></pre><textarea wrap="off" id="code" spellcheck="false" aria-label="OpenSCAD code" autocapitalize="off"></textarea></div>
   <footer><span id="position"></span><span class="space"></span>OpenSCAD</footer>
@@ -49,6 +74,6 @@ const failure=error=>{
 }
 window.addEventListener('error',event=>failure(event.message))
 window.addEventListener('unhandledrejection',event=>failure(event.reason))
-import('/app.js?v=2').catch(failure)
+import('/app.js?v=4').catch(failure)
 </script>
 </html>
