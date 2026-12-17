@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {mkdtemp,rm,readdir} from 'node:fs/promises'
 import {Readable} from 'node:stream'
-import {render} from './features.mjs'
+import {render} from '../features.mjs'
 
 const dir=await mkdtemp('/tmp/scad-preview-')
 try{

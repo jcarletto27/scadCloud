@@ -7,7 +7,7 @@ test('CFD proxy restricts paths and forwards only STL bytes after authentication
  process.env.DATA_DIR=await mkdtemp('/tmp/scadcloud-cfd-')
  t.after(()=>rm(process.env.DATA_DIR,{recursive:true,force:true}))
  process.env.SCAD_PASSWORD='test-pass'
- const {handle}=await import('./server.mjs?cfd')
+ const {handle}=await import('../server.mjs?cfd')
  const auth='Basic '+Buffer.from('admin:test-pass').toString('base64')
  let path='/cfd/steady/coarse/21000psia'
  const bytes=Buffer.from('test geometry')

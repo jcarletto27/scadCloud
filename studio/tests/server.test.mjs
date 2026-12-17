@@ -8,7 +8,7 @@ import {Vector3} from 'three'
 test('save, render, reopen and invalidate an old export',async t=>{
  process.env.DATA_DIR=await mkdtemp('/tmp/studio-')
  t.after(()=>rm(process.env.DATA_DIR,{recursive:true,force:true}))
- const {handle}=await import('./server.mjs')
+ const {handle}=await import('../server.mjs')
  async function call(url,source){
    const req=Readable.from(source?[Buffer.from(JSON.stringify(source))]:[])
    Object.assign(req,{url,method:source?'PUT':'GET',headers:{'content-type':'application/json'}})
@@ -37,7 +37,7 @@ test('save, render, reopen and invalidate an old export',async t=>{
 test('manage SCAD pairs, standalone meshes and conflicting names',async t=>{
  const dir=process.env.DATA_DIR=await mkdtemp('/tmp/scadcloud-library-')
  t.after(()=>rm(dir,{recursive:true,force:true}))
- const {handle}=await import('./server.mjs?library')
+ const {handle}=await import('../server.mjs?library')
  async function call(method,file='',data,expected=200){
    const binary=Buffer.isBuffer(data)
    const req=Readable.from(data===undefined?[]:[binary?data:Buffer.from(JSON.stringify(data))])
@@ -69,7 +69,7 @@ test('manage SCAD pairs, standalone meshes and conflicting names',async t=>{
 test('project isolation, history and temporary renders',async t=>{
  const dir=process.env.DATA_DIR=await mkdtemp('/tmp/scadcloud-projects-')
  t.after(()=>rm(dir,{recursive:true,force:true}))
- const {handle}=await import('./server.mjs?projects')
+ const {handle}=await import('../server.mjs?projects')
  async function call(method,url,data,expected=200,extra={}){
    const req=Readable.from(data===undefined?[]:[Buffer.from(JSON.stringify(data))])
    Object.assign(req,{url,method,headers:{'content-type':'application/json',...extra}})
@@ -131,7 +131,7 @@ test('project isolation, history and temporary renders',async t=>{
 })
 test('shared login rejects bad credentials',async()=>{
  process.env.SCAD_PASSWORD='test-only'
- const {authorized}=await import('./features.mjs?auth')
+ const {authorized}=await import('../features.mjs?auth')
  assert.equal(authorized({headers:{}}),false)
  assert.equal(authorized({headers:{authorization:'Basic bad'}}),false)
  assert.equal(authorized({headers:{authorization:'Basic '+Buffer.from('admin:test-only').toString('base64')}}),true)
@@ -141,7 +141,7 @@ test('shared login rejects bad credentials',async()=>{
 test('server logs the model root after listening',async t=>{
  const dir=process.env.DATA_DIR=await mkdtemp('/tmp/scadcloud-start-')
  t.after(()=>rm(dir,{recursive:true,force:true}))
- const {start}=await import('./server.mjs?startup')
+ const {start}=await import('../server.mjs?startup')
  const log=t.mock.method(console,'log',()=>{})
  start({listen(port,host,ready){
    assert.equal(port,8080)

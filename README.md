@@ -24,7 +24,7 @@ Open [scadCloud](http://127.0.0.1:8487) and sign in as **admin** with
 
 ## Editor
 
-Try the [sample flange](public/example.scad) that opens at startup. Choose
+Try the [sample flange](studio/public/example.scad) that opens at startup. Choose
 **Render** to inspect it in 3D. Drag to orbit, right-drag to pan, and scroll
 to zoom. **Isometric** resets the camera. To measure a distance, choose
 **Measure** and click two points on the surface. The result appears in
@@ -141,14 +141,15 @@ returns `OK`.
 With Node.js 20+, OpenSCAD, Xvfb, xauth and Mesa installed, run the following commands.
 
 ```sh
+cd studio
 npm ci
 npm test
 openscad --export-format binstl -o public/example.stl public/example.scad
-xvfb-run -a node preview-check.mjs
+xvfb-run -a node tests/preview-check.mjs
 xvfb-run -a npm start
 ```
 
-Standalone Node uses `./data` and loopback port 8080 by default. Setting
+Standalone Node uses `studio/data` and loopback port 8080 by default. Setting
 `SCAD_PASSWORD` enables authentication and binds all interfaces. Use Compose
 for CFD and the [worker tests](cfd/README.md#integration-tests).
 

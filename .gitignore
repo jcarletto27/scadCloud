@@ -13,7 +13,8 @@ coverage/
 
 # Local projects, revision history and generated sample mesh
 /data/
-/public/example.stl
+/studio/data/
+/studio/public/example.stl
 
 # Editor and OS files
 .idea/

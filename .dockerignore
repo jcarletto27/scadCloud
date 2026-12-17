@@ -1,8 +1,7 @@
-*
-!package*.json
-!public/
-!public/**
-!server.mjs
-public/example.stl
-!features.mjs
-!preview-check.mjs
+**
+!studio/package*.json
+!studio/public/**
+studio/public/example.stl
+!studio/server.mjs
+!studio/features.mjs
+!studio/tests/preview-check.mjs
