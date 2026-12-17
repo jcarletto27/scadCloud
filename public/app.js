@@ -1,3 +1,4 @@
+const activity=new WeakMap()
 const $=id=>document.getElementById(id)
 const icons={
  folder:'M2 6V4H9L12 7H22V20H2ZM2 10H22',
@@ -22,6 +23,7 @@ const sessionFlows=new Map()
 let flowObject,flowData
 let dirty=false,current='',url,mesh,renderer,controls
 let T,STLLoader,scene,camera,material,grid,viewer
+let wire=false,cut=false
 const draw=()=>renderer?.render(scene,camera)
 function loadViewer(){
  if(!viewer)viewer=initViewer().catch(error=>{viewer=null;throw error})
@@ -50,6 +52,7 @@ async function initViewer(){
  }
  try{
   renderer=new T.WebGLRenderer({alpha:true,antialias:true})
+  renderer.localClippingEnabled=true
   renderer.setPixelRatio(Math.min(devicePixelRatio,2))
   view.append(renderer.domElement)
   controls=new OrbitControls(camera,renderer.domElement)
@@ -81,34 +84,67 @@ for(const [id,factor] of [['plus',.8],['minus',1.25]]){
    controls.update()
  }
 }
-for(const id of ['wire','grid']){
+$('grid').onclick=()=>{
+ if(!grid)return
+ grid.visible=!grid.visible
+ $('grid').setAttribute('aria-pressed',grid.visible)
+ draw()
+}
+function applyView(){
+ const percent=Number($('cutDepth').value)
+ $('cutValue').textContent=percent+'%'
+ if(!mesh)return
+ if(point||$('measure').getAttribute('aria-pressed')==='true')resetMeasure()
+ material.wireframe=wire
+ material.side=cut?T.DoubleSide:T.FrontSide
+ material.clippingPlanes=null
+ if(cut){
+   const axis=$('cutAxis').value.toLowerCase()
+   const normal=new T.Vector3()
+   // Remove the side facing the isometric camera.
+   normal[axis]=axis==='y'?1:-1
+   const half=mesh.geometry.boundingBox.max[axis]
+   material.clippingPlanes=[new T.Plane(normal,half*(1-percent/50))]
+ }
+ draw()
+}
+for(const id of ['wire','cut']){
  $(id).onclick=()=>{
-   if(!grid)return
-   const on=$(id).getAttribute('aria-pressed')!=='true'
-   $(id).setAttribute('aria-pressed',on)
-   if(id==='wire')material.wireframe=on
-   else grid.visible=on
-   draw()
+   if(id==='wire')wire=!wire
+   else cut=!cut
+   $(id).setAttribute('aria-pressed',id==='wire'?wire:cut)
+   $('cutControls').hidden=!cut
+   applyView()
+   if((wire||cut)&&!flowObject&&(!mesh||!$('png').hidden)&&code.value.trim())return run('png',true)
  }
 }
-function clear(){
+$('cutAxis').onchange=$('cutDepth').oninput=applyView
+$('cutCenter').onclick=()=>{
+ $('cutDepth').value='50'
+ applyView()
+}
+function clear(keepDownload=false){
  removeFlow()
  invalidate()
  showMesh()
  resetMeasure()
  if(mesh){scene.remove(mesh);mesh.geometry.dispose();mesh=null}
- URL.revokeObjectURL(url)
- link.removeAttribute('href')
+ if(!keepDownload){
+   URL.revokeObjectURL(url)
+   link.removeAttribute('href')
+ }
  $('size').textContent=''
  notice.textContent=''
  draw()
 }
-async function preview(bytes){
- clear()
+async function preview(bytes,interactive=false){
+ clear(interactive)
  const ticket=revision
- url=URL.createObjectURL(new Blob([bytes],{type:'model/stl'}))
- link.href=url
- link.download=name.value+'.stl'
+ if(!interactive){
+   url=URL.createObjectURL(new Blob([bytes],{type:'model/stl'}))
+   link.href=url
+   link.download=name.value+'.stl'
+ }
  $('status').textContent='Loading 3D viewer…'
  try{await loadViewer()}catch(e){
    if(ticket===revision){
@@ -136,9 +172,10 @@ async function preview(bytes){
  grid.position.z=-dimensions.z/2-.001
  mesh=new T.Mesh(geometry,material)
  scene.add(mesh)
+ applyView()
  showMesh()
  fit()
- $('status').textContent='STL ready'
+ $('status').textContent=interactive?'3D preview':'STL ready'
  if(!renderer)notice.textContent='Enable WebGL 2 for the 3D preview.'
 }
 function sync(){
@@ -185,7 +222,7 @@ function update(changed){
 name.oninput=code.oninput=()=>update(true)
 window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=true}}
 function lock(on){
- for(const el of [$('live'),$('project'),$('export'),$('preview'),$('render'),files,$('manage'),$('create'),$('save')])el.disabled=on
+ for(const el of [$('wire'),$('cut'),$('live'),$('project'),$('export'),$('preview'),$('render'),files,$('manage'),$('create'),$('save')])el.disabled=on
  code.readOnly=name.readOnly=on
 }
 async function request(path,options){
@@ -200,6 +237,12 @@ async function list(){
  return names
 }
 const path=n=>prefix()+'/files/'+encodeURIComponent(n)
+function renderRequest(format,savedOnly=false){
+ const headers={'Content-Type':'application/json'}
+ if(format==='stl'&&current)headers['X-Design']=current
+ if(savedOnly)headers['X-Saved-Only']='1'
+ return {method:'POST',headers,body:JSON.stringify(code.value)}
+}
 async function open(n){
  if(dirty&&!confirm('Discard unsaved changes?')){files.value=current;return}
  lock(true)
@@ -213,19 +256,20 @@ async function open(n){
    code.value=source
    name.value=n||'flange'
    update(false)
+   if(n){
+     const saved=await request(prefix()+'/render/stl',renderRequest('stl',true))
+     if(saved.status===200)return await preview(await saved.arrayBuffer())
+   }
    if($('live').checked){
      lock(false)
      run('png',true)
-     const ticket=revision
-     const enableDownload=()=>{
-       if(ticket!==revision)return
+     if(!n){
        link.href=base+'.stl'
        link.download=name.value+'.stl'
      }
-     if(!n)enableDownload()
-     else request(prefix()+'/library').then(res=>res.json()).then(items=>{
-       if(items.some(e=>e.file===n+'.stl'))enableDownload()
-     }).catch(e=>log(e.message))
+   }else if(n){
+     lock(false)
+     await run('stl')
    }else await preview(await (await request(base+'.stl')).arrayBuffer())
  }catch(e){
    files.value=current
@@ -253,10 +297,12 @@ $('save').onclick=async()=>{
  }
  lock(true)
  tab('source')
+ let stop
  try{
    const create=n!==current&&!(await list()).includes(n)
    if(n!==current&&!create&&!confirm('Overwrite '+n+'.scad?'))return
    clear()
+   stop=showActivity($('status'))
    $('status').textContent='Saving and rendering…'
    const res=await fetch(path(n)+'.scad',{method:'PUT',headers:{'Content-Type':'application/json',...(create?{'If-None-Match':'*'}:{})},body:JSON.stringify(code.value)})
    if(!res.ok&&res.status!==422)throw Error(await res.text())
@@ -272,7 +318,7 @@ $('save').onclick=async()=>{
    }
    await list()
  }catch(e){notice.textContent=e.message;$('status').textContent='Request failed'}
- finally{lock(false)}
+ finally{stop?.();lock(false)}
 }
 document.addEventListener('keydown',e=>{
  if(library.open||e.isComposing||!(e.ctrlKey||e.metaKey))return
@@ -399,17 +445,35 @@ $('picker').onchange=()=>operation(async()=>{
  if(!n)return
  if(!/^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,63}$/.test(n))throw Error('Invalid filename')
  message.textContent=stl?'Uploading…':'Uploading and rendering…'
+ const body=stl?file:JSON.stringify(await file.text())
+ const stop=showActivity(message)
  const res=await fetch(path(n)+(stl?'.stl':'.scad'),{
    method:'PUT',headers:{'Content-Type':stl?'model/stl':'application/json','If-None-Match':'*'},
-   body:stl?file:JSON.stringify(await file.text())
- })
+   body
+ }).finally(stop)
  message.textContent=res.ok?'Uploaded '+n+(stl?'.stl':'.scad and generated STL'):(res.status===422?'Source saved. Export failed. ':'')+await res.text()
  if(res.ok)await res.body?.cancel()
  $('search').value=$('kind').value=''
  await refresh()
 })
 
+function showActivity(element){
+ activity.get(element)?.()
+ const start=Date.now()
+ const tick=()=>element.setAttribute('data-elapsed',Math.floor((Date.now()-start)/1000)+'s')
+ tick()
+ const interval=setInterval(tick,1000)
+ function stop(){
+   if(activity.get(element)!==stop)return
+   clearInterval(interval)
+   element.removeAttribute('data-elapsed')
+   activity.delete(element)
+ }
+ activity.set(element,stop)
+ return stop
+}
 function invalidate(){
+ activity.get($('status'))?.()
  revision++
  clearTimeout(timer)
 }
@@ -418,7 +482,7 @@ function showMesh(){
  $('png').hidden=true
  view.classList.remove('showPNG')
  $('size').hidden=false
- for(const id of ['grid','wire','fit','measure'])$(id).disabled=!mesh
+ for(const id of ['grid','fit','measure'])$(id).disabled=!mesh
 }
 function log(text){
  const output=$('log')
@@ -427,7 +491,7 @@ function log(text){
 }
 function report(res){
  const time=res.headers.get('X-Render-Ms')
- if(!time)return
+ if(!time){if(res.headers.get('X-STL-Reused'))$('timing').textContent='Saved STL';return}
  $('timing').textContent=time+' ms'
  const raw=atob(res.headers.get('X-Render-Log')||'')
  const text=new TextDecoder().decode(Uint8Array.from(raw,c=>c.charCodeAt(0)))
@@ -437,19 +501,23 @@ async function run(format,auto=false){
  if(manual||code.readOnly)return
  invalidate()
  const ticket=revision
- const label=format==='png'?'Preview':format.toUpperCase()
+ if(format==='png'&&(wire||cut))format='preview'
+ const label=(format==='png'||format==='preview')?'Preview':format.toUpperCase()
  if(!auto){
    manual=true
    lock(true)
  }
  notice.textContent=''
+ const stop=showActivity($('status'))
  $('status').textContent=label+'…'
  try{
    let res
-   for(let attempt=0;attempt<100;attempt++){
+   const deadline=Date.now()+310_000
+   for(;;){
      if(ticket!==revision)return
-     res=await fetch(prefix()+'/render/'+format,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(code.value)})
-     if(res.status!==409)break
+     res=await fetch(prefix()+'/render/'+format,renderRequest(format))
+     if(res.status!==409||ticket!==revision||Date.now()>=deadline)break
+     $('status').textContent='Waiting for renderer…'
      await new Promise(done=>setTimeout(done,350))
    }
    if(ticket!==revision)return
@@ -466,6 +534,7 @@ async function run(format,auto=false){
        throw Error('OpenSCAD returned an unreadable preview image.')
      }
      if(ticket!==revision){URL.revokeObjectURL(src);return}
+     if(wire||cut){URL.revokeObjectURL(src);return run('png',true)}
      resetMeasure()
      URL.revokeObjectURL(liveURL)
      liveURL=src
@@ -473,9 +542,9 @@ async function run(format,auto=false){
      $('png').hidden=false
      view.classList.add('showPNG')
      $('size').hidden=true
-     for(const id of ['grid','wire','fit','measure'])$(id).disabled=true
+     for(const id of ['grid','fit','measure'])$(id).disabled=true
      $('status').textContent='OpenCSG preview · Render for interactive 3D'
-   }else if(format==='stl')await preview(bytes)
+   }else if(format==='stl'||format==='preview')await preview(bytes,format==='preview')
    else{
      const a=document.createElement('a')
      a.href=URL.createObjectURL(new Blob([bytes]))
@@ -490,6 +559,7 @@ async function run(format,auto=false){
    notice.textContent=e.message
    log(e.message)
  }finally{
+   stop()
    if(!auto){manual=false;lock(false)}
  }
 }
@@ -520,7 +590,7 @@ $('measure').onclick=()=>{
  if(flowObject||!mesh||!renderer)return
  if($('measure').getAttribute('aria-pressed')==='true'){
    resetMeasure()
-   $('status').textContent='STL ready'
+   $('status').textContent='Measurement off'
    return
  }
  $('measure').setAttribute('aria-pressed','true')
@@ -531,7 +601,7 @@ view.addEventListener('click',event=>{
  const rect=view.getBoundingClientRect()
  const ray=new T.Raycaster()
  ray.setFromCamera(new T.Vector2(2*(event.clientX-rect.left)/rect.width-1,1-2*(event.clientY-rect.top)/rect.height),camera)
- const hit=ray.intersectObject(mesh)[0]
+ const hit=ray.intersectObject(mesh).find(hit=>!cut||material.clippingPlanes[0].distanceToPoint(hit.point)>=0)
  if(!hit)return
  if(point){
    $('status').textContent=point.distanceTo(hit.point).toFixed(3)+' mm'
@@ -687,7 +757,7 @@ $('project').onchange=async e=>{
  }catch(e){notice.textContent=e.message}finally{lock(false)}
 }
 
-let thumbRenderer,queue=Promise.resolve()
+let thumbRenderer,thumbMaterial,queue=Promise.resolve()
 const thumbnails=typeof IntersectionObserver==='undefined'?{disconnect(){},observe(){}}:new IntersectionObserver(items=>{
  for(const item of items){
    if(!item.isIntersecting)continue
@@ -705,7 +775,8 @@ const thumbnails=typeof IntersectionObserver==='undefined'?{disconnect(){},obser
      const world=new T.Scene()
      const sun=new T.DirectionalLight(0xffffff,2.6)
      sun.position.set(-2,-3,5)
-     world.add(new T.Mesh(geometry,material),new T.AmbientLight(0xffffff,1.2),sun)
+     thumbMaterial??=new T.MeshStandardMaterial({color:material.color,roughness:material.roughness,metalness:material.metalness})
+     world.add(new T.Mesh(geometry,thumbMaterial),new T.AmbientLight(0xffffff,1.2),sun)
      const eye=new T.PerspectiveCamera(36,2,radius/100,10*radius)
      eye.up.set(0,0,1)
      eye.position.set(1,-1.5,1.3).setLength(radius*3.4)
@@ -770,7 +841,11 @@ function displayFlow(){
    flowObject=new T.LineSegments(geometry,new T.LineBasicMaterial({color:0x68ffe3}))
  }else{
    const values=flowData[field]
-   const lo=values.reduce((a,b)=>Math.min(a,b)),hi=values.reduce((a,b)=>Math.max(a,b))
+   let lo=values.reduce((a,b)=>Math.min(a,b)),hi=values.reduce((a,b)=>Math.max(a,b))
+   if(flowData.frames?.length){
+     lo=field==='p'?Math.min(...flowData.frames.map(f=>f.pMin)):0
+     hi=Math.max(...flowData.frames.map(f=>field==='p'?f.pMax:f.speedMax))
+   }
    const colors=[],color=new T.Color()
    for(const v of values)colors.push(...color.setHSL((1-(v-lo)/(hi-lo||1))*2/3,1,.5).toArray())
    geometry.setAttribute('position',new T.Float32BufferAttribute(flowData.points,3))
@@ -794,7 +869,68 @@ function displayFlow(){
  }
  draw()
 }
-$('flowView').onchange=displayFlow
+let playback,frameRequest=0
+function pausePulse(){
+ clearTimeout(playback)
+ playback=null
+ frameRequest++
+ $('playPulse').textContent='Play'
+}
+function drawHistory(i){
+ const frames=flowData.frames,frame=frames[i]
+ const ctx=$('curves').getContext('2d')
+ ctx.clearRect(0,0,460,430)
+ ctx.font='15px monospace'
+ let y=17
+ for(const [key,title] of [['velocity','Outlet max speed (m/s)'],['overpressure','Outlet mean gauge (Pa)'],
+                           ['backpressure','Inlet cell max gauge (Pa)'],['wall','Internal wall max abs (Pa)']]){
+   const values=frames.map(f=>f[key])
+   const low=Math.min(...values),high=Math.max(...values)
+   ctx.fillStyle='#c3ced9'
+   ctx.fillText(title+'  '+frame[key].toPrecision(5),0,y)
+   ctx.fillText(high.toPrecision(3),0,y+22)
+   ctx.fillText(low.toPrecision(3),0,y+76)
+   const dx=355/(frames.length-1)
+   ctx.fillStyle='#f6be64'
+   ctx.fillRect(100+i*dx,y+12,2,65)
+   ctx.beginPath()
+   ctx.strokeStyle='#64e2c2'
+   ctx.lineWidth=2
+   values.forEach((v,j)=>ctx.lineTo(100+j*dx,y+76-63*(v-low)/(high-low||1)))
+   ctx.stroke()
+   y+=100
+ }
+ ctx.fillText('0.1 ms',98,422)
+ ctx.fillText((frames.at(-1).time*1000).toFixed(1)+' ms',385,422)
+ $('frameTime').textContent=(frame.time*1000).toFixed(1)+' ms'
+ $('frameIndex').value=i
+ $('frameFile').href=flowData.path+'/'+frame.stem+'.vtp'
+}
+async function selectFrame(i,play){
+ const ticket=++frameRequest
+ const frames=flowData.frames
+ try{
+   const data=await (await request(flowData.path+'/'+frames[i].stem+'.json')).json()
+   if(ticket!==frameRequest)return
+   if($('simulate').hidden){pausePulse();return}
+   Object.assign(flowData,data)
+   if(!['speed','p'].includes($('flowView').value))$('flowView').value='p'
+   displayFlow()
+   drawHistory(i)
+   if(play&&i+1<frames.length)playback=setTimeout(()=>selectFrame(i+1,true),125)
+   else pausePulse()
+ }catch(e){
+   if(ticket===frameRequest){pausePulse();$('flowState').textContent=e.message}
+ }
+}
+$('frameIndex').oninput=()=>{pausePulse();selectFrame(+$('frameIndex').value,false)}
+$('playPulse').onclick=()=>{
+ if(playback){pausePulse();return}
+ $('playPulse').textContent='Pause'
+ const slider=$('frameIndex')
+ playback=setTimeout(()=>selectFrame(slider.value===slider.max?0:+slider.value,true),0)
+}
+$('flowView').onchange=()=>{pausePulse();displayFlow()}
 
 function savedFlows(row,key='scadCloud:flows:'+project){
  let rows=sessionFlows.get(key)
@@ -827,24 +963,78 @@ function savedFlows(row,key='scadCloud:flows:'+project){
    $('flowRows').append(tr)
  }
 }
+function plotDuct(values){
+ if(!values?.length)return
+ $('ductPlot').hidden=false
+ $('ductProgress').textContent='Iteration '+values.length+' / 500 · Pressure residual '+values.at(-1).toExponential(2)
+ const canvas=$('residuals'),ctx=canvas.getContext('2d')
+ ctx.clearRect(0,0,500,144)
+ ctx.font='14px monospace'
+ for(let i=0;i<=6;i++){
+   const y=12+20*i
+   ctx.fillStyle=i===3?'#f6be64':'#a4afbf'
+   ctx.fillText('1e-'+i,0,y+5)
+   ctx.fillRect(42,y,458,1)
+ }
+ ctx.strokeStyle='#64e2c2'
+ ctx.lineWidth=2
+ ctx.beginPath()
+ values.forEach((v,i)=>ctx.lineTo(42+i*457/499,12-20*Math.log10(Math.min(1,Math.max(v,1e-6)))))
+ ctx.stroke()
+}
+function showDuctReport(report,path){
+ const box=$('ductReport')
+ box.hidden=false
+ box.replaceChildren()
+ const summary=document.createElement('b')
+ summary.textContent=report.passed?'Numerical checks passed':'Benchmark needs review'
+ box.append(summary)
+ for(const [title,passed] of Object.entries(report.checks)){
+   const row=document.createElement('div')
+   row.textContent=(passed?'Pass · ':'Fail · ')+title
+   box.append(row)
+ }
+ const balance=document.createElement('p')
+ balance.textContent='In / out (kg/s) · '+report.inletKgS.toPrecision(5)+' / '+report.outletKgS.toPrecision(5)+
+   ' · Imbalance '+(report.imbalance==null?'unavailable':(report.imbalance*100).toFixed(3)+'%')+
+   '. This checks repeatability only. High-pressure accuracy remains unverified.'
+ box.append(balance)
+ $('caseFile').href=path+'/case.zip'
+ $('caseFile').hidden=false
+}
 async function simulate(mode){
- if(code.readOnly||!$('flowPressure').reportValidity())return
+ const benchmark=mode==='benchmark'
+ const high=mode==='high'
+ if(!benchmark&&code.readOnly)return
+ const inputs=high?[...$('pulseInputs').querySelectorAll('input')]:[$('flowPressure')]
+ if(high)$('endMs').setCustomValidity(+$('endMs').value < +$('pulseMs').value?'Total time must cover the pulse.':'')
+ if(!benchmark&&mode!=='volume'&&inputs.some(input=>!input.reportValidity()))return
+ pausePulse()
+ $('pulseHistory').hidden=true
  const state=$('flowState'),log=$('flowLog'),cancel=$('cancelFlow')
  const grade=$('flowMesh').value,pressure=Number($('flowPressure').value)
- const label=[name.value,mode,grade,pressure+' PSIA',new Date().toLocaleString()].join(' · ')
+ const [mpa,k,ms,total]=inputs.map(input=>Number(input.value))
+ const modelType=$('pulseModel').value
+ const endpoint=high?[Math.round(mpa*1e6),k,Math.round(ms*1000),Math.round(total*1000),modelType].join('/'):(mode==='volume'?21000:pressure)+'psia'
+ const label=benchmark?'Duct benchmark · 102000 Pa · '+new Date().toLocaleString():[name.value,mode,grade,high?[mpa+' MPa',k+' K',ms+'/'+total+' ms',modelType].join(' '):pressure+' PSIA',new Date().toLocaleString()].join(' · ')
  const key='scadCloud:flows:'+project
- $('volume').disabled=$('solve').disabled=true
+ $('benchmark').disabled=$('volume').disabled=$('solve').disabled=true
+ $('ductPlot').hidden=$('ductReport').hidden=$('caseFile').hidden=true
  $('inspectAir').hidden=$('airFile').hidden=$('flowFields').hidden=true
  removeFlow()
  log.textContent=''
- state.textContent='Rendering current design…'
+ state.textContent=benchmark?'Starting duct benchmark…':'Rendering current design…'
  try{
-   const model=await request(prefix()+'/render/stl',{
-     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(code.value)
-   })
-   const job=await request('/cfd/'+mode+'/'+grade+'/'+pressure+'psia',{
-     method:'POST',headers:{'Content-Type':'model/stl'},body:await model.arrayBuffer()
-   })
+   let job
+   if(benchmark){
+     job=await request('/cfd/benchmark',{method:'POST',headers:{'Content-Type':'application/json'}})
+   }else{
+     const stop=showActivity(state)
+     const model=await request(prefix()+'/render/stl',renderRequest('stl')).finally(stop)
+     job=await request('/cfd/'+mode+'/'+grade+'/'+endpoint,{
+       method:'POST',headers:{'Content-Type':'model/stl'},body:await model.arrayBuffer()
+     })
+   }
    const path='/cfd/'+(await job.json()).id
    cancel.disabled=false
    cancel.onclick=async()=>{
@@ -852,10 +1042,19 @@ async function simulate(mode){
    }
    for(;;){
      const data=await (await request(path)).json()
+     if(benchmark)plotDuct(data.residuals)
      log.textContent=data.log
      log.scrollTop=log.scrollHeight
      const step=data.log.match(/^(Stage: .*|Time = .*)$/gm)?.at(-1)
      state.textContent=data.state==='running'?step||'Starting worker…':data.state
+     if(data.state==='failed'&&data.log.includes('Negative initial temperature T0:')){
+       const iteration=data.log.match(/^Time = \S+/gm)?.at(-1)?.slice(7)
+       const when=iteration?(mode!=='pulse'&&!high?' at iteration '+iteration:' at '+iteration+' s'):''
+       state.textContent='Solver diverged'+when+'. OpenFOAM calculated a negative absolute temperature. No valid flow results were produced.'
+       $('airFile').href=path+'/fluid.stl'
+       $('inspectAir').hidden=$('airFile').hidden=false
+       return
+     }
      if(data.state==='complete')break
      if(data.state!=='running')return
      await new Promise(resolve=>setTimeout(resolve,1000))
@@ -864,26 +1063,37 @@ async function simulate(mode){
    $('inspectAir').hidden=$('airFile').hidden=false
    if(mode==='volume')return
    flowData=await (await request(path+'/result.json')).json()
-   savedFlows([label,...flowData.metrics],key)
+   if(high){
+     flowData.path=path
+     $('frameIndex').max=flowData.frames.length-1
+     drawHistory(flowData.frames.findIndex(f=>f.time===flowData.time))
+     $('pulseHistory').hidden=false
+   }
+   if(benchmark)showDuctReport(flowData.benchmark,path)
+   if(!benchmark||flowData.benchmark.passed)savedFlows([label,...flowData.metrics],key)
    $('sliceFile').href=path+'/slice.vtp'
    $('lineFile').href=path+'/lines.vtp'
    $('flowFields').hidden=false
-   state.textContent=label+' · '+(mode==='pulse'?(flowData.time*1000).toFixed(2)+' ms':'iteration '+flowData.time)
+   state.textContent=label+' · '+(high?'Peak outlet speed at ':'')+(mode==='pulse'||high?(flowData.time*1000).toFixed(2)+' ms':'iteration '+flowData.time)
    await loadViewer()
    $('flowView').value='p'
    if(!$('simulate').hidden)displayFlow()
  }catch(e){state.textContent=e.message}
  finally{
    cancel.disabled=true
-   $('volume').disabled=$('solve').disabled=false
+   $('benchmark').disabled=$('volume').disabled=$('solve').disabled=false
  }
 }
+$('benchmark').onclick=()=>simulate('benchmark')
 $('solve').onclick=()=>simulate($('flowMode').value)
 $('volume').onclick=()=>simulate('volume')
 $('flowMode').onchange=()=>{
+ $('legacyInputs').hidden=$('flowMode').value==='high'
+ $('pulseInputs').hidden=!$('legacyInputs').hidden
  $('pressureKind').textContent=$('flowMode').value==='pulse'?'Peak static PSI (abs)':'Inlet total PSI (abs)'
 }
 $('inspectAir').onclick=async()=>{
+ pausePulse()
  if(!$('patchKey').hidden){removeFlow();return}
  try{
    const href=$('airFile').href

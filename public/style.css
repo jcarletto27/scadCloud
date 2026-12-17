@@ -98,3 +98,21 @@ header{flex-wrap:wrap;padding-block:8px}
 #simulate td:first-child{min-width:110px;text-align:left}
 #flowLog{position:static;padding:6px;color:#b5c5d5;max-height:155px;overflow:auto}
 #flowScale{display:flex;justify-content:space-between;padding:6px 0;border-bottom:7px solid;border-image:linear-gradient(to right,blue,cyan,lime,yellow,red) 1}
+#ductTest{padding:12px;margin-bottom:16px;background:#171d25;border:1px solid var(--border);border-radius:8px;font-size:13px}
+#ductTest p{margin:6px 0}
+#ductTest button{color:var(--mint);margin:4px 0}
+#ductReport{line-height:1.65}
+#residuals{position:static;width:100%;display:block;margin:8px 0}
+
+[data-elapsed]::before{
+ content:"";display:inline-block;width:.85em;height:.85em;margin-right:7px;
+ vertical-align:-.14em;border:2px solid currentColor;border-right-color:transparent;
+ border-radius:50%;animation:renderSpin .8s linear infinite
+}
+[data-elapsed]::after{content:" · " attr(data-elapsed);font-variant-numeric:tabular-nums}
+@keyframes renderSpin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){[data-elapsed]::before{animation:none}}
+#cutControls{position:absolute;top:10px;right:10px;z-index:2;display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:calc(100% - 20px);padding:6px 10px;background:#161c24ee;border:1px solid #39424f;border-radius:10px;font-size:13px}
+#cutControls label{display:flex;align-items:center;gap:5px}
+#cutDepth{width:clamp(72px,12vw,160px);accent-color:var(--mint)}
+#cutValue{min-width:4ch;text-align:right}

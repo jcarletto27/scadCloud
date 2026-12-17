@@ -3,6 +3,8 @@
 Edit OpenSCAD in the browser, preview and measure models in Three.js,
 save projects, and compare airflow simulations with OpenFOAM.
 
+![The sample flange in the source editor and interactive viewer](docs/images/editor.png)
+
 ## Quick start
 
 Install Docker with Compose. From the repository root, create a private
@@ -22,22 +24,70 @@ Open [scadCloud](http://127.0.0.1:8487) and sign in as **admin** with
 
 ## Editor
 
+Try the [sample flange](public/example.scad) that opens at startup. Choose
+**Render** to inspect it in 3D. Drag to orbit, right-drag to pan, and scroll
+to zoom. **Isometric** resets the camera. To measure a distance, choose
+**Measure** and click two points on the surface. The result appears in
+millimeters below the viewer.
+
 | Action | Windows and Linux | macOS |
 | --- | --- | --- |
-| Preview PNG | Ctrl+Enter | ⌘+Enter |
+| Preview | Ctrl+Enter | ⌘+Enter |
 | Render interactive STL | Ctrl+Shift+Enter | ⌘+Shift+Enter |
 | Save source and export STL | Ctrl+S | ⌘+S |
 
-- **Live** previews edits automatically. **Render** opens a WebGL 2 model.
-  Drag to orbit, right-drag to pan, and scroll to zoom. **Measure** uses mm.
-- **Parameters** edits top-level literals such as `width = 24; // [5:1:60]`.
-  **Console** shows OpenSCAD output.
-- **Save & render** saves source and STL. **Export** also supports 3MF,
-  OFF, SVG and DXF. **History** retains up to 20 previous sources per design.
-- **Files** manages SCAD files and standalone STLs up to 32 MiB. Projects
-  can import libraries from Default. Each browser keeps one draft per project.
+**Live** previews edits automatically. **Preview** normally produces an
+OpenCSG image. With **Wireframe** or **Cutaway** enabled, both use an
+interactive mesh with `$preview=true`, which can take longer. **Render**
+uses the full design. Interactive views require WebGL 2.
+
+### Parameters and cutaway
+
+Open **Parameters** and change the flange’s **bore** slider. With Live off,
+choose **Preview** to see your edit. To add a slider to your own design,
+put a literal assignment such as `width = 24; // [5:1:60]` on its own
+line at the top level. The three numbers set the minimum, step and maximum.
+
+Choose **Cutaway** to look inside the model. It starts halfway along X.
+Select X, Y or Z and drag **Depth** from 0% (whole model) to 100% (fully
+hidden). **Center** returns to 50% on the selected axis. The slider updates
+the view immediately. Downloads and exports keep the complete geometry.
+
+![Flange parameters and a cutaway through the center bore at X 50%](docs/images/cutaway.png)
+
+### Wireframe
+
+Choose the **Wireframe** icon next to Cutaway to show the triangle edges.
+You can combine both views. On the flange, try lowering `$fn` in Parameters
+to see how it changes the number of facets around each hole.
+
+![Wireframe showing the facets around the flange and bolt holes](docs/images/wireframe.png)
+
+### Save and reopen designs
+
+**Save & render** stores the SCAD source and its STL together. Opening a
+saved design, choosing **Render**, or saving again reuses the existing STL
+when the source matches and the mesh is current. An unchanged save adds
+no history entry. Designs using `include`, `use`, `import` or `surface`
+are rebuilt on render or save because their inputs can change separately.
+**Preview** still evaluates the preview version of the design.
+
+- **STL** downloads the model. **Export** offers 3MF and OFF for 3D designs
+  and SVG and DXF for 2D designs.
+- **Files** lets you search, upload, rename and download designs or browse
+  STL thumbnails in **Gallery**. Standalone STL uploads can be up to 32 MiB.
+- **History** keeps up to 20 previous sources per design. Restoring one
+  opens an unsaved draft. Choose **Save & render** to keep it.
+- Each browser keeps one draft per project. Projects can import libraries
+  from Default.
+
+![Files dialog listing the SCAD and STL pairs for the sample duct and flange](docs/images/files.png)
 
 ## Simulate airflow
+
+Start with **Simulate → Run duct benchmark** to check the installation.
+It uses a fixed low-pressure duct independently of your editor contents.
+[See the checks and limits](cfd/README.md#duct-benchmark).
 
 **The ideal-air model is unvalidated across the selectable pressure range.**
 Results are exploratory and cannot establish safe operating limits.
@@ -47,11 +97,15 @@ Results are exploratory and cannot establish safe operating limits.
    Flow follows +Z from every open bore at Z = 0.
 2. Choose **Simulate → Generate Fluid Volume → Inspect volume**. Verify the
    blue inlet and orange outlet, located 60 mm beyond the physical exit.
-3. Choose steady or transient flow, mesh resolution and **21,000–70,000
-   PSI absolute** in whole units. Select **Run Simulation**.
+3. Select a mesh and **High-Pressure Pulse** for a 1–20 MPa absolute inlet.
+   Set gas temperature, pulse duration, total time and turbulence model.
+   The older steady and 1 ms presets accept 21,000–70,000 PSI absolute
+   in whole units. Select **Run Simulation**.
 4. Review the log, pressure and speed maps, streamlines and comparison
    table. Output pressures are in Pa. Outlet speed is sampled at the orange
    plane. See the [simulation reference](cfd/README.md) for metric definitions.
+
+![Simulate tab with the duct benchmark and solver settings alongside the sample duct](docs/images/simulate.png)
 
 The worker runs one job at a time. Download STL and VTP files before the
 worker is recreated or ten newer jobs displace them. The browser keeps
@@ -74,6 +128,11 @@ Compose stores projects and history in a volume mounted at `/data`.
 keeps the source and removes the previous STL.
 
 ## Troubleshooting and development
+
+Open **Console** below the viewer to read OpenSCAD output.
+OpenSCAD has five minutes per render and a 1 MiB log buffer per stream.
+The Studio container can use up to 4 GiB of memory and 256 processes or threads.
+The spinner shows elapsed time, including any wait for the renderer.
 
 Check service status with `docker compose ps -a` and inspect logs with
 `docker compose logs --tail=60 studio cfd`. The editor's `/health` endpoint

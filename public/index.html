@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>scadCloud</title>
-<link rel="stylesheet" href="/style.css?v=4">
+<link rel="stylesheet" href="/style.css?v=6">
 <script type="importmap">{"imports":{"three":"/three.js"}}</script>
 <header>
  <strong><svg viewBox="0 0 32 32"><path fill="#67e7c8" d="M16 1 31 9 16 17 1 9Z"/><path fill="#3fbda6" d="M1 13 16 21 31 13V18L16 26 1 18Z"/><path fill="#26877c" d="M1 21 16 29 31 21V25L16 33 1 25Z"/></svg>scadCloud</strong>
@@ -32,11 +32,31 @@
   <div class="bar"><b data-icon="code">Source</b><input id="name" aria-label="File name" maxlength="64">.scad<span class="space"></span><small id="state"></small></div>
   <div class="tabs"><button id="sourceTab" aria-pressed="true">Code</button><button id="paramsTab">Parameters</button><button id="versionsTab">History</button><button id="simulateTab">Simulate</button></div>
   <div class="panel" id="simulate" hidden>
-    <strong>Air flow · +Z</strong>
+    <div id="ductTest">
+      <strong>Air duct benchmark</strong>
+      <p>Fixed straight duct · steady · 102,000 Pa total inlet · 101,325 Pa outlet. Runs independently of your design and settings.</p>
+      <button id="benchmark">Run duct benchmark</button>
+      <div id="ductPlot" hidden>
+        <div id="ductProgress" role="status"></div>
+        <canvas id="residuals" width="500" height="144" aria-label="Pressure residual by iteration, logarithmic scale"></canvas>
+      </div>
+      <div id="ductReport" hidden></div>
+      <a id="caseFile" hidden download="duct-case.zip">Download benchmark case</a>
+    </div>
+    <strong>Current design · +Z</strong>
     <p>The entire design is used. Every open bore at Z = 0 mm feeds the flow. The outlet plane sits 60 mm past the model.</p>
-    <label>Solver<select id="flowMode"><option value="steady">Steady-State</option><option value="pulse">Transient · 1 ms pulse</option></select></label>
+    <label>Solver<select id="flowMode"><option value="steady">Steady-State</option><option value="pulse">Transient · 1 ms pulse</option><option value="high">High-Pressure Pulse</option></select></label>
+    <div id="pulseInputs" hidden>
+      <label>Peak inlet MPa (abs)<input id="peakMPa" type="number" min="1" max="20" step="0.001" value="1" required></label>
+      <label>Peak gas K<input id="peakK" type="number" min="600" max="2000" value="600" required></label>
+      <label>Pulse duration (ms)<input id="pulseMs" type="number" min="0.5" max="5" step="0.001" value="0.5" required></label>
+      <label>Total time (ms)<input id="endMs" type="number" min="2" max="10" step="0.1" value="2" required></label>
+      <label>Turbulence<select id="pulseModel"><option value="sst">k-ω SST</option><option value="laminar">Laminar · quick check</option></select></label>
+      <p>Ideal air · linear decay to 101325 Pa and 300 K. High-pressure accuracy is unverified. Strong shocks can cause solver failure.</p>
+    </div>
+    <div id="legacyInputs">
     <label><span id="pressureKind">Inlet total PSI (abs)</span><input id="flowPressure" type="number" min="21000" max="70000" step="1" value="21000" required></label>
-    <p>21,000–70,000 PSI absolute. The ideal-air model is unvalidated at these pressures. Results may be unreliable or the solver may fail.</p>
+    <p>21,000–70,000 PSI absolute. The ideal-air model is unvalidated at these pressures. Results may be unreliable or the solver may fail.</p></div>
     <label>Mesh<select id="flowMesh"><option>coarse</option><option>medium</option><option>fine</option></select></label>
     <button id="volume">Generate Fluid Volume</button>
     <button id="solve">Run Simulation</button>
@@ -51,6 +71,12 @@
       <a id="lineFile" download="lines.vtp">Streamlines VTP</a>
       <label>Viewport<select id="flowView"><option value="p">Pressure · Pa</option><option value="speed">Speed · m/s</option><option value="lines">3D streamlines</option><option value="model">Model</option></select></label>
       <div id="flowScale"></div>
+      <div id="pulseHistory" hidden>
+        <label>Time (ms)<input type="range" id="frameIndex" min="0" step="1"></label>
+        <button id="playPulse">Play</button> <output id="frameTime"></output> · <a id="frameFile" download>Frame VTP</a>
+        <p>Sampled every 0.1 ms. Streamlines and Slice VTP use the peak outlet speed frame.</p>
+        <canvas id="curves" width="460" height="430" style="width:100%" aria-label="Pulse histories over time"></canvas>
+      </div>
     </div>
     <h3>Saved runs</h3>
     <p>Sampled peaks · pressures in Pa, speed in m/s, turbulence k in m²/s². Check residuals before comparing runs.</p>
@@ -61,8 +87,14 @@
   <footer><span id="position"></span><span class="space"></span>OpenSCAD</footer>
  </section>
  <section>
-  <div class="bar"><label class="live"><input type="checkbox" id="live" checked> Live</label><button id="preview" title="Ctrl or ⌘ + Enter" aria-keyshortcuts="Control+Enter Meta+Enter">Preview</button><button id="render" title="Ctrl or ⌘ + Shift + Enter" aria-keyshortcuts="Control+Shift+Enter Meta+Shift+Enter">Render</button><span class="space"></span><button id="measure" title="Pick two surface points" aria-pressed="false">Measure</button><button id="grid" data-icon="grid" title="Toggle grid" aria-pressed="true"></button><button id="wire" data-icon="wire" title="Wireframe" aria-pressed="false"></button><button id="fit" data-icon="fit" title="Reset view"></button></div>
-  <div id="view"><img id="png" alt="OpenSCAD live preview" hidden><div id="notice" role="status"></div><div class="tools"><button id="minus" data-icon="minus" title="Zoom out"></button><button id="home" data-icon="cube">Isometric</button><button id="plus" data-icon="plus" title="Zoom in"></button></div></div>
+  <div class="bar"><label class="live"><input type="checkbox" id="live" checked> Live</label><button id="preview" title="Ctrl or ⌘ + Enter" aria-keyshortcuts="Control+Enter Meta+Enter">Preview</button><button id="render" title="Ctrl or ⌘ + Shift + Enter" aria-keyshortcuts="Control+Shift+Enter Meta+Shift+Enter">Render</button><span class="space"></span><button id="measure" title="Pick two surface points" aria-pressed="false">Measure</button><button id="grid" data-icon="grid" title="Toggle grid" aria-pressed="true"></button><button id="wire" data-icon="wire" title="Wireframe" aria-pressed="false"></button><button id="cut" aria-pressed="false" aria-controls="cutControls">Cutaway</button><button id="fit" data-icon="fit" title="Reset view"></button></div>
+  <div id="view">
+   <div id="cutControls" hidden>
+    <label>Axis <select id="cutAxis"><option>X</option><option>Y</option><option>Z</option></select></label>
+    <label>Depth <input id="cutDepth" type="range" min="0" max="100" value="50"></label>
+    <output id="cutValue" for="cutDepth">50%</output>
+    <button id="cutCenter">Center</button>
+   </div><img id="png" alt="OpenSCAD live preview" hidden><div id="notice" role="status"></div><div class="tools"><button id="minus" data-icon="minus" title="Zoom out"></button><button id="home" data-icon="cube">Isometric</button><button id="plus" data-icon="plus" title="Zoom in"></button></div></div>
   <details id="console"><summary>Console <span id="timing"></span></summary><pre id="log"></pre></details>
   <footer><span id="status"></span><span class="space"></span><span id="size"></span></footer>
  </section>
@@ -74,6 +106,6 @@ const failure=error=>{
 }
 window.addEventListener('error',event=>failure(event.message))
 window.addEventListener('unhandledrejection',event=>failure(event.reason))
-import('/app.js?v=4').catch(failure)
+import('/app.js?v=6').catch(failure)
 </script>
 </html>

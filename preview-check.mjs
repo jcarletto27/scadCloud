@@ -19,3 +19,21 @@ try{
  assert.deepEqual(await readdir(dir),[])
  console.log('OpenSCAD PNG preview passed')
 }finally{await rm(dir,{recursive:true,force:true})}
+
+const meshDir=await mkdtemp('/tmp/scad-mesh-')
+try{
+ for(const format of ['preview','stl']){
+   const req=Readable.from([Buffer.from(JSON.stringify('echo($preview); cube(10);'))])
+   req.method='POST'
+   req.headers={'content-type':'application/json'}
+   const headers={}
+   const result=await render(meshDir,meshDir,format,req,{setHeader(k,v){headers[k]=v}},
+     (status,data,type)=>({status,data,type}))
+   assert.equal(result.status,200)
+   assert.equal(result.type,'model/stl')
+   assert.equal(result.data.readUInt32LE(80),12)
+   assert.ok(Buffer.from(headers['X-Render-Log'],'base64').toString().includes('ECHO: '+(format==='preview')))
+ }
+ assert.deepEqual(await readdir(meshDir),[])
+ console.log('Interactive preview and full STL passed')
+}finally{await rm(meshDir,{recursive:true,force:true})}

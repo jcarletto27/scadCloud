@@ -1,7 +1,7 @@
 import {stat} from 'node:fs/promises'
 import http from 'node:http'
 import {readFile,writeFile,rename,rm,mkdir,readdir} from 'node:fs/promises'
-import {requiresLogin,valid,authorized,projects,backup,moveHistory,getHistory,compile,render} from './features.mjs'
+import {requiresLogin,valid,authorized,projects,backup,moveHistory,getHistory,compile,render,savedMesh} from './features.mjs'
 import {resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
 
@@ -35,10 +35,13 @@ export async function handle(req,res){
      return send(401,'Sign in to scadCloud')
    }
    if(path.startsWith('/cfd/')){
-     const upload=req.method==='POST' && /^\/cfd\/(steady|pulse|volume)\/(coarse|medium|fine)\/\d{5}psia$/.test(path)
-     const asset=req.method==='GET' && /^\/cfd\/[a-f0-9]{32}(\/(fluid\.stl|result\.json|slice\.vtp|lines\.vtp))?$/.test(path)
+     const benchmark=req.method==='POST' && path==='/cfd/benchmark' && req.headers['content-type']==='application/json'
+     const upload=req.method==='POST' && (
+       /^\/cfd\/high\/(coarse|medium|fine)\/\d{7,8}\/\d{3,4}\/\d{3,4}\/\d{4,5}\/(sst|laminar)$/.test(path) ||
+       /^\/cfd\/(steady|pulse|volume)\/(coarse|medium|fine)\/\d{5}psia$/.test(path))
+     const asset=req.method==='GET' && /^\/cfd\/[a-f0-9]{32}(\/(fluid\.stl|result\.json|slice\.vtp|lines\.vtp|case\.zip|frame\d{3}\.(json|vtp)))?$/.test(path)
      const cancel=req.method==='DELETE' && /^\/cfd\/[a-f0-9]{32}$/.test(path)
-     if(!upload&&!asset&&!cancel)return send(400,'Invalid simulation request')
+     if(!benchmark&&!upload&&!asset&&!cancel)return send(400,'Invalid simulation request')
      if(upload && req.headers['content-type']!=='model/stl')return send(415,'Expected model/stl')
      try{
        const response=await fetch('http://cfd:8000'+path,{
@@ -127,7 +130,11 @@ export async function handle(req,res){
      }
      if(model&&!source)return send(409,'A standalone STL uses this name. Save under another name.')
      if(typeof code!=='string')return send(400,'Expected source text')
-     if(source)await backup(base)
+     if(source&&model){
+       const bytes=await savedMesh(base,code,res)
+       if(bytes)return send(200,bytes,'model/stl')
+     }
+     if(source&&await readFile(base+'.scad','utf8')!==code)await backup(base)
      await writeFile(base+'.tmp',code)
      await rm(base+'.stl',{force:true})
      await rename(base+'.tmp',base+'.scad')

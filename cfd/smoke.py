@@ -12,7 +12,11 @@ model = Path('/tmp/duct.stl').read_bytes()
 
 
 def submit(mode):
-    req = Request(base+mode+'/coarse/21000psia',model,{'Content-Type':'model/stl'})
+    if mode=='benchmark':
+        return base+json.load(urlopen(Request(base+'benchmark',method='POST')))['id']
+    endpoint = ('high/coarse/1000000/600/500/2000/'+mode if mode in ('sst','laminar')
+                else mode+'/coarse/21000psia')
+    req = Request(base+endpoint,model,{'Content-Type':'model/stl'})
     return base+json.load(urlopen(req))['id']
 
 
@@ -67,6 +71,23 @@ with subprocess.Popen([sys.executable,'-c',fixture]) as worker:
             for asset in ('slice','lines'):
                 assert urlopen(job+'/'+asset+'.vtp').read()
             print(result['metrics'])
+            if mode in ('sst','laminar'):
+                assert len(result['frames'])==20
+                for i,frame in enumerate(result['frames']):
+                    assert abs(frame['time']-(i+1)*.0001)<1e-9
+                    assert {'velocity','wall','backpressure','overpressure'} <= frame.keys()
+                    url = job+'/'+frame['stem']
+                    assert urlopen(url+'.vtp').read()
+                    data = json.load(urlopen(url+'.json'))
+                    assert len(data['p'])==len(data['speed'])==len(data['points'])//3
+                assert max(f['wall'] for f in result['frames'])==result['metrics'][2]
+            if mode=='benchmark':
+                import io, zipfile
+                report = result['benchmark']
+                print({k:v for k,v in report.items() if k!='residuals'})
+                archive = zipfile.ZipFile(io.BytesIO(urlopen(job+'/case.zip').read()))
+                assert 'checks.json' in archive.namelist()
+                assert report['passed'] and len(status['residuals'])==500
         print(mode,'passed')
     finally:
         worker.terminate()

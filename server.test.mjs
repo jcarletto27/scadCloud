@@ -70,9 +70,9 @@ test('project isolation, history and temporary renders',async t=>{
  const dir=process.env.DATA_DIR=await mkdtemp('/tmp/scadcloud-projects-')
  t.after(()=>rm(dir,{recursive:true,force:true}))
  const {handle}=await import('./server.mjs?projects')
- async function call(method,url,data,expected=200){
+ async function call(method,url,data,expected=200,extra={}){
    const req=Readable.from(data===undefined?[]:[Buffer.from(JSON.stringify(data))])
-   Object.assign(req,{url,method,headers:{'content-type':'application/json'}})
+   Object.assign(req,{url,method,headers:{'content-type':'application/json',...extra}})
    let status,body
    const headers={}
    await handle(req,{setHeader(k,v){headers[k]=v},writeHead(s){status=s},end(b){body=b}})
@@ -92,6 +92,20 @@ test('project isolation, history and temporary renders',async t=>{
  assert.equal(stamps.length,1)
  assert.equal(String((await call('GET',history+'/'+stamps[0])).body),'cube(3);')
  const before=await call('GET','/p/Parts/files/hub.stl')
+ const renderPath='/p/Parts/render/stl'
+ const design={'x-design':'hub'}
+ const only={...design,'x-saved-only':'1'}
+ for(const result of [await call('POST',renderPath,'cube(4);',200,only),await call('PUT',path,'cube(4);')]){
+   assert.equal(result.headers['X-STL-Reused'],'1')
+   assert.equal(result.headers['X-Render-Ms'],undefined)
+   assert.deepEqual(result.body,before.body)
+ }
+ assert.deepEqual(JSON.parse((await call('GET',history)).body),stamps)
+ await call('POST',renderPath,'cube(5);',204,only)
+ await call('POST','/render/stl','cube(4);',204,only)
+ const changed=await call('POST',renderPath,'cube(5);',200,design)
+ assert.notDeepEqual(changed.body,before.body)
+ assert.equal(changed.headers['X-STL-Reused'],undefined)
  for(const fmt of ['stl','3mf','off','svg','dxf']){
    const {body,headers}=await call('POST','/p/Parts/render/'+fmt,'echo("check");'+(['svg','dxf'].includes(fmt)?'square(3);':'cube(9);'))
    assert.ok(body.length>30)
@@ -102,6 +116,14 @@ test('project isolation, history and temporary renders',async t=>{
  await call('POST','/render/stl','cube(',422)
  assert.deepEqual((await call('GET','/p/Parts/files/hub.stl')).body,before.body)
  assert.equal(String((await call('GET',path)).body),'cube(4);')
+ await call('DELETE','/p/Parts/files/hub.stl',undefined,204)
+ await call('POST',renderPath,'cube(4);',204,only)
+ const rebuilt=await call('PUT',path,'cube(4);')
+ assert.ok(rebuilt.headers['X-Render-Ms'])
+ const imported='import("hub.stl");'
+ await call('PUT','/p/Parts/files/copy.scad',imported)
+ await call('POST',renderPath,imported,204,{...only,'x-design':'copy'})
+ await call('DELETE','/p/Parts/files/copy.scad',undefined,204)
  await call('PATCH',path,'wheel',204)
  assert.deepEqual(JSON.parse((await call('GET','/p/Parts/history/wheel')).body),stamps)
  await call('DELETE','/p/Parts/files/wheel.scad',undefined,204)

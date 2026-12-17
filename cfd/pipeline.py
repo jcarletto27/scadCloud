@@ -3,10 +3,15 @@ from pathlib import Path
 import pyvista as pv
 import numpy as np
 
-root, mode, grade, pressure = sys.argv[1:]
+root, mode, grade, pressure, *options = sys.argv[1:]
+central = mode == 'high'
+if central:
+    temperature, duration_us, end_us, model = options
+    duration, end = int(duration_us)/1e6, int(end_us)/1e6
 root = Path(root).resolve()
 (root/'case').mkdir()
 os.chdir(root/'case')
+os.environ['PWD'] = os.getcwd()
 for folder in ['system','constant/triSurface','0']:
     Path(folder).mkdir(parents=True,exist_ok=True)
 
@@ -117,33 +122,49 @@ mergeTolerance 1e-6;
 
 
 def setup():
-    pulse = mode == 'pulse'
+    pulse = central or mode == 'pulse'
     solver = 'sonicFoam' if pulse else 'rhoSimpleFoam'
     times = ('endTime 0.0012; deltaT 5e-7; writeInterval 200;' if pulse else
              'endTime 500; deltaT 1; writeInterval 500;')
+    if central:
+        solver = 'rhoCentralFoam'
+        times = (f'endTime {end}; deltaT 1e-7; adjustTimeStep yes; maxCo 0.3; '
+                 'writeControl adjustableRunTime; writeInterval 0.0001; timePrecision 12;')
+    else:
+        times += ' writeControl timeStep;'
     write('system/controlDict',f'''
 application {solver};
 startFrom startTime; startTime 0; stopAt endTime; {times}
-writeControl timeStep; writeFormat binary; writePrecision 10;
+writeFormat binary; writePrecision 10;
 runTimeModifiable false;
 ''')
-    write('system/fvSchemes','ddtSchemes { default '+('Euler' if pulse else 'steadyState')+'''; }
+    reconstruction = """
+fluxScheme Kurganov;
+interpolationSchemes {
+ default linear;
+ reconstruct(rho) vanLeer;
+ reconstruct(U) vanLeerV;
+ reconstruct(T) vanLeer;
+}
+""" if central else "interpolationSchemes { default linear; }"
+    write('system/fvSchemes',reconstruction+'ddtSchemes { default '+('Euler' if pulse else 'steadyState')+'''; }
 gradSchemes { default cellLimited Gauss linear 1; }
 divSchemes {
  default Gauss upwind;
+ '''+('div(tauMC) Gauss linear; div(phi,k) Gauss vanLeer; div(phi,omega) Gauss vanLeer;' if central else '')+'''
+
  div(((rho*nuEff)*dev2(T(grad(U))))) Gauss linear;
  div(((muEff)*dev2(T(grad(U))))) Gauss linear;
  div(U) Gauss linear;
 }
 laplacianSchemes { default Gauss linear limited 0.5; }
-interpolationSchemes { default linear; }
 snGradSchemes { default limited 0.5; }
 wallDist { method meshWave; }
 ''')
     write('system/fvSolution','''
 solvers {
  "rho.*" {solver diagonal;}
- "(p|U|k|epsilon|h|e).*" {
+ "(p|U|k|epsilon|omega|h|e).*" {
   solver PBiCGStab; preconditioner diagonal; tolerance 1e-8; relTol 0.01;
  }
 }
@@ -167,10 +188,11 @@ mixture {
  transport {mu 1.8e-5; Pr 0.71;}
 }
 '''%(('hePsiThermo','sensibleInternalEnergy') if pulse else ('heRhoThermo','sensibleEnthalpy')))
-    write('constant/turbulenceProperties','''
+    laminar = central and model == 'laminar'
+    write('constant/turbulenceProperties','simulationType laminar;' if laminar else '''
 simulationType RAS;
-RAS { RASModel kEpsilon; turbulence on; printCoeffs on; }
-''')
+RAS { RASModel %s; turbulence on; printCoeffs on; }
+'''%('kOmegaSST' if central else 'kEpsilon'))
     def field(name,dim,value,inlet,outlet,wall):
         def bc(spec):
             return 'type '+spec+'; value uniform '+value+';'
@@ -184,16 +206,27 @@ boundaryField {{
 }}
 ''','volVectorField' if name=='U' else 'volScalarField')
     def feed(high,low):
+        if central:
+            tail = f'({end} {low})' if end > duration else ''
+            return (f'type uniformFixedValue; uniformValue table ((0 {high})'
+                    f'({duration} {low}){tail}); value uniform {high};')
         if pulse:
             return f'uniformValue table ((0 {high})(0.001 {low})(0.0012 {low})); type uniformFixedValue; value uniform {high};'
         if high == pressure:
             return f'type totalPressure; rho rho; psi none; gamma 1.4; p0 uniform {high}; value uniform {high};'
         return f'type fixedValue; value uniform {high};'
-    field('p','1 -1 -2 0','101325',feed(pressure,101325),'fixedValue','zeroGradient')
-    field('T','0 0 0 1','300',feed(350 if pulse else 300,300),'zeroGradient','zeroGradient')
-    field('U','0 1 -1 0','(0 0 0)','type pressureInletOutletVelocity; value uniform (0 0 0);','pressureInletOutletVelocity','noSlip')
+    exit_bc = ('waveTransmissive; psi thermo:psi; gamma 1.4; fieldInf 101325; lInf 1'
+               if central else 'fixedValue')
+    field('p','1 -1 -2 0','101325',feed(pressure,101325),exit_bc,'zeroGradient')
+    field('T','0 0 0 1','300',feed(temperature if central else 350 if pulse else 300,300),'zeroGradient','zeroGradient')
+    if central:
+        field('U','0 1 -1 0','(0 0 0)','type zeroGradient;','zeroGradient','noSlip')
+    else:
+        field('U','0 1 -1 0','(0 0 0)','type pressureInletOutletVelocity; value uniform (0 0 0);','pressureInletOutletVelocity','noSlip')
+    if laminar:
+        return solver
     for name,dim,val,wall in [('k','0 2 -2 0','1','kqRWallFunction'),
-                              ('epsilon','0 2 -3 0','50','epsilonWallFunction'),
+                              ('omega','0 0 -1 0','500','omegaWallFunction') if central else ('epsilon','0 2 -3 0','50','epsilonWallFunction'),
                               ('nut','0 2 -1 0','0','nutkWallFunction'),
                               ('alphat','1 -1 -1 0','0','compressible::alphatWallFunction')]:
         inlet = 'calculated' if val=='0' else 'fixedValue'
@@ -202,10 +235,17 @@ boundaryField {{
     return solver
 
 
+if mode == 'benchmark':
+    (root/'benchmark').touch()
+    run('openscad','--export-format','binstl','-o','../model.stl',
+        str(Path(__file__).with_name('duct.scad')))
 bounds = volume()
 if mode != 'volume':
     solver = setup()
     mesh(bounds)
     run(solver)
     import results
-    results.export(root, bounds)
+    results.export(root, bounds, int(end_us)//100 if central else 0)
+    if mode == 'benchmark':
+        import shutil
+        shutil.make_archive(str(root/'case'),'zip',root/'case')

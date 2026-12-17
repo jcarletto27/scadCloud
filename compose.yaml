@@ -8,8 +8,8 @@ services:
       - "${STUDIO_BIND:-127.0.0.1}:${STUDIO_PORT:-8080}:8080"
     volumes:
       - models:/data
-    mem_limit: 2g
-    pids_limit: 128
+    mem_limit: 4g
+    pids_limit: 256
     init: true
     logging:
       driver: local

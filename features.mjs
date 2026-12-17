@@ -1,4 +1,4 @@
-import {mkdir,readFile,writeFile,readdir,rm,rename,copyFile} from 'node:fs/promises'
+import {open,stat,mkdir,readFile,writeFile,readdir,rm,rename,copyFile} from 'node:fs/promises'
 import {randomUUID,createHash,timingSafeEqual} from 'node:crypto'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
@@ -57,26 +57,49 @@ export async function getHistory(dir,match,send){
 export async function compile(root,dir,input,output,format,res){
  const start=Date.now()
  const args=format==='png'?['--imgsize=1100,820','--autocenter','--viewall','--colorscheme=Tomorrow Night']:
+   format==='preview'?['-D','$preview=true','--export-format','binstl']:
    format==='stl'?['--export-format','binstl']:[]
  try{
    const {stderr}=await promisify(execFile)('openscad',[...args,'-o',output,input],{
-     cwd:dir,timeout:30000,killSignal:'SIGKILL',maxBuffer:131072,
+     cwd:dir,timeout:300_000,killSignal:'SIGKILL',maxBuffer:1024*1024,
      env:{...process.env,OPENSCADPATH:[dir,root,process.env.OPENSCADPATH].filter(Boolean).join(':')}
    })
    if(/^ERROR:/m.test(stderr))throw Object.assign(Error('OpenSCAD error'),{stderr})
    res.setHeader?.('X-Render-Log',Buffer.from(stderr.slice(0,3000)).toString('base64'))
  }finally{res.setHeader?.('X-Render-Ms',String(Date.now()-start))}
 }
-const mime={png:'image/png',stl:'model/stl','3mf':'model/3mf',off:'application/octet-stream',svg:'application/octet-stream',dxf:'application/dxf'}
+const mime={preview:'model/stl',png:'image/png',stl:'model/stl','3mf':'model/3mf',off:'application/octet-stream',svg:'application/octet-stream',dxf:'application/dxf'}
+// Open the mesh first so a concurrent save cannot swap it after source validation.
+export async function savedMesh(base,code,res){
+ if(/\b(?:include|use)\s*<|\b(?:import\w*|surface)\s*\(/.test(code))return
+ let file
+ try{
+   file=await open(base+'.stl','r')
+   const mesh=await file.stat()
+   const source=await stat(base+'.scad')
+   if(!mesh.size||mesh.mtimeMs<source.mtimeMs||await readFile(base+'.scad','utf8')!==code)return
+   const bytes=await file.readFile()
+   res.setHeader?.('X-STL-Reused','1')
+   return bytes
+ }catch(e){
+   if(e.code!=='ENOENT')throw e
+ }finally{await file?.close()}
+}
 let rendering=false
 export async function render(root,dir,format,req,res,send){
  if(req.method!=='POST'||req.headers['content-type']!=='application/json'||!Object.hasOwn(mime,format))return send(400,'Invalid export')
  const code=await jsonBody(req)
  if(typeof code!=='string')return send(400,'Expected source text')
+ const design=req.headers['x-design']
+ if(format==='stl'&&design&&valid.test(design)){
+   const bytes=await savedMesh(dir+'/'+design,code,res)
+   if(bytes)return send(200,bytes,mime.stl)
+   if(req.headers['x-saved-only']==='1')return send(204,'')
+ }
  if(rendering)return send(409,'Renderer busy')
  rendering=true
  const temp=dir+'/.render-'+randomUUID()
- const input=temp+'.scad',output=temp+'.'+format
+ const input=temp+'.scad',output=temp+'.'+(format==='preview'?'stl':format)
  try{
    await writeFile(input,code)
    await compile(root,dir,input,output,format,res)
