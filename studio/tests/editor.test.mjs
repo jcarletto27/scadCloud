@@ -30,7 +30,7 @@ test('tabs, history restore, live PNG and browser-safe preview shortcuts',async(
  }
  globalThis.window=globalThis
  globalThis.Image=class{async decode(){assert.match(this.src,/^blob:/)}}
- globalThis.Option=class{}
+ globalThis.Option=class{constructor(text,value){this.text=text;this.value=value}}
  globalThis.localStorage={setItem(){},getItem(){},removeItem(){}}
  globalThis.fetch=async(uri,opts)=>{
    if(uri==='/render/stl'){
@@ -149,4 +149,23 @@ test('tabs, history restore, live PNG and browser-safe preview shortcuts',async(
  assert.deepEqual(calls,['/cfd/benchmark','/cfd/duct'])
  assert.equal(ui.benchmark.disabled,false)
  assert.equal(ui.flowState.textContent,'cancelled')
+
+ ui.live.checked=false
+ ui.code.value='style = "plain"; // ["plain", "bold":Bold]\nlabel = "hello";'
+ ui.paramsTab.click()
+ const styles=ui.params.children[0].children[1]
+ assert.equal(styles.children[1].value,'bold')
+ styles.value=styles.children[1].value
+ styles.oninput()
+ const field=ui.params.children[1].children[1]
+ field.value='A "quote" and \\path'
+ field.oninput()
+ const expected='style = "bold"; // ["plain", "bold":Bold]\nlabel = "A \\"quote\\" and \\\\path";'
+ assert.equal(ui.code.value,expected)
+ ui.sourceTab.click()
+ ui.paramsTab.click()
+ const reopened=ui.params.children[1].children[1]
+ assert.equal(reopened.value,field.value)
+ reopened.oninput()
+ assert.equal(ui.code.value,expected)
 })

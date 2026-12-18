@@ -72,6 +72,16 @@ no history entry. Designs using `include`, `use`, `import` or `surface`
 are rebuilt on render or save because their inputs can change separately.
 **Preview** still evaluates the preview version of the design.
 
+The interactive 3D view reads OpenSCAD `color()` from the source when you
+render, save or reopen a SCAD design. For example, try
+`color("red") cube(10); translate([14,0,0]) color("blue") sphere(4);`
+The viewer can shade up to 16 groups (including uncolored parts) and ignores
+opacity. It separates unions and transformed parts and preserves shared
+cutouts. Overlapping parts can show internal faces in wireframe or cutaway.
+Complex operations such as hulls with differently colored inputs, or models
+that exceed the color pass limits, may use the default shading. STL downloads,
+standalone files and gallery thumbnails remain unchanged.
+
 - **STL** downloads the model. **Export** offers 3MF and OFF for 3D designs
   and SVG and DXF for 2D designs.
 - **Files** lets you search, upload, rename and download designs or browse

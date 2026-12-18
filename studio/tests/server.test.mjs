@@ -112,6 +112,29 @@ test('project isolation, history and temporary renders',async t=>{
    assert.match(Buffer.from(headers['X-Render-Log'],'base64').toString(),/check/)
    assert.ok(Number(headers['X-Render-Ms'])>=0)
  }
+ const colors='/p/Parts/render/colors'
+ await call('POST',colors,'cube(5);',204)
+ const single=await call('POST',colors,'color($preview?"red":"blue") cube(5);',200,{'x-preview':'1'})
+ assert.deepEqual([...single.body],[255,0,0,0,0,0,0,0])
+ const assembly=await call('POST',colors,`difference(){
+   union(){
+     for(i=[0:1]) translate([0,0,i*5]) color(i?"blue":"red") cube(5);
+   }
+   translate([1,1,-1]) cube([2,2,12]);
+ }`)
+ let offset=0
+ for(const [z,rgb] of [[0,[255,0,0]],[5,[0,0,255]]]){
+   assert.deepEqual([...assembly.body.subarray(offset,offset+3)],rgb)
+   const length=assembly.body.readUInt32LE(offset+4)
+   offset+=8
+   const part=new STLLoader().parse(Uint8Array.from(assembly.body.subarray(offset,offset+length)).buffer)
+   part.computeBoundingBox()
+   assert.equal(part.boundingBox.min.z,z)
+   assert.equal(part.boundingBox.max.z,z+5)
+   assert.ok(part.attributes.position.count>36,'through hole retained')
+   offset+=length
+ }
+ assert.equal(offset,assembly.body.length)
  await call('POST','/render/unknown','cube(1);',400)
  await call('POST','/render/stl','cube(',422)
  assert.deepEqual((await call('GET','/p/Parts/files/hub.stl')).body,before.body)

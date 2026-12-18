@@ -155,7 +155,12 @@ async function preview(bytes,interactive=false){
  }
  if(ticket!==revision)return
  const geometry=new STLLoader().parse(bytes)
+ geometry.computeBoundingBox()
+ const center=geometry.boundingBox.getCenter(new T.Vector3())
  geometry.center()
+ material.vertexColors=false
+ material.color.setHex(0x44cbb4)
+ material.needsUpdate=true
  geometry.computeBoundingSphere()
  const dimensions=geometry.boundingBox.getSize(new T.Vector3())
  const pos=geometry.attributes.position
@@ -177,6 +182,63 @@ async function preview(bytes,interactive=false){
  fit()
  $('status').textContent=interactive?'3D preview':'STL ready'
  if(!renderer)notice.textContent='Enable WebGL 2 for the 3D preview.'
+ else if(/\bcolor\s*\(|\b(?:include|use)\s*</.test(code.value)){
+   await applyColors(geometry,center,interactive,ticket)
+ }
+}
+
+async function applyColors(original,center,interactive,ticket){
+ try{
+   const options=renderRequest('colors')
+   if(interactive)options.headers['X-Preview']='1'
+   const response=await request(prefix()+'/render/colors',options)
+   if(response.status===204)return
+   const data=new DataView(await response.arrayBuffer())
+   if(ticket!==revision||mesh?.geometry!==original)return
+   const parts=[]
+   let count=0
+   for(let offset=0;offset<data.byteLength;){
+     const color=data.getUint8(offset+3)?material.color.clone():
+       new T.Color(data.getUint32(offset)>>>8)
+     const length=data.getUint32(offset+4,true)
+     offset+=8
+     if(!length){
+       material.color.copy(color)
+       draw()
+       return
+     }
+     const part=new STLLoader().parse(data.buffer.slice(offset,offset+length))
+     part.translate(-center.x,-center.y,-center.z)
+     parts.push({part,color})
+     count+=part.attributes.position.count
+     offset+=length
+   }
+   const geometry=new T.BufferGeometry()
+   for(const name of ['position','normal','color']){
+     const values=new Float32Array(count*3)
+     let index=0
+     for(const {part,color} of parts){
+       const length=part.attributes.position.count*3
+       if(name==='color'){
+         for(let i=0;i<length;i+=3)color.toArray(values,index+i)
+       }else values.set(part.attributes[name].array,index)
+       index+=length
+     }
+     geometry.setAttribute(name,new T.BufferAttribute(values,3))
+   }
+   geometry.computeBoundingBox()
+   const tolerance=original.boundingSphere.radius*.0001
+   if(['min','max'].some(k=>geometry.boundingBox[k].distanceTo(original.boundingBox[k])>tolerance))return
+   geometry.boundingSphere=original.boundingSphere.clone()
+   mesh.geometry=geometry
+   original.dispose()
+   material.color.setHex(0xffffff)
+   material.vertexColors=true
+   material.needsUpdate=true
+   draw()
+ }catch(error){
+   console.warn('Using standard STL shading',error)
+ }
 }
 function sync(){
  $('numbers').style.transform='translateY(-'+code.scrollTop+'px)'
@@ -638,10 +700,10 @@ function customize(){
    if(line.includes('/*'))comment=true
    if(comment){if(line.includes('*/'))comment=false;return}
    const nested=depth>0
-   const clean=line.replace(/"[^"]*"/g,'').split('//')[0]
+   const clean=line.replace(/"(?:\\.|[^"\\])*"/g,'').split('//')[0]
    depth+=clean.split('{').length-clean.split('}').length
    if(nested)return
-   const m=/^([ \t]*[\w$]+\s*=\s*)(-?\d+(?:\.\d+)?|true|false|"[^"\\]*")(\s*;\s*(?:\/\/\s*(?:\[([^\]]+)\])?.*)?)$/.exec(line)
+   const m=/^([ \t]*[\w$]+\s*=\s*)(-?\d+(?:\.\d+)?|true|false|"(?:\\.|[^"\\])*")(\s*;\s*(?:\/\/\s*(?:\[([^\]]+)\])?.*)?)$/.exec(line)
    if(!m)return
    const label=document.createElement('label')
    const title=document.createElement('span')
@@ -649,17 +711,32 @@ function customize(){
    title.textContent=key
    const value=m[2],spec=m[4]||'',range=spec.split(':').map(Number)
    const str=value.startsWith('"')
+   let decoded=value
+   if(str){
+     try{decoded=JSON.parse(value)}catch{return}
+   }
    const input=document.createElement(spec.includes(',')?'select':'input')
    if(input.tagName==='SELECT'){
      for(const item of spec.split(',')){
-       const [v,caption]=item.trim().split(':')
+       let v=item.trim(),caption
+       const quoted=str&&/^("(?:\\.|[^"\\])*")\s*(?::(.*))?$/.exec(v)
+       if(quoted){
+         try{v=JSON.parse(quoted[1])}catch{continue}
+         caption=quoted[2]
+       }else{
+         const separator=v.indexOf(':')
+         if(separator>=0){
+           caption=v.slice(separator+1)
+           v=v.slice(0,separator).trim()
+         }
+       }
        input.add(new Option(caption||v,v))
      }
-     input.value=str?JSON.parse(value):value
+     input.value=decoded
    }else if(['true','false'].includes(value)){
      input.type='checkbox'
      input.checked=value==='true'
-   }else if(str){input.value=JSON.parse(value)}
+   }else if(str){input.value=decoded}
    else{
      if([2,3].includes(range.length)&&range.every(Number.isFinite)){
        input.type='range'
@@ -775,7 +852,7 @@ const thumbnails=typeof IntersectionObserver==='undefined'?{disconnect(){},obser
      const world=new T.Scene()
      const sun=new T.DirectionalLight(0xffffff,2.6)
      sun.position.set(-2,-3,5)
-     thumbMaterial??=new T.MeshStandardMaterial({color:material.color,roughness:material.roughness,metalness:material.metalness})
+     thumbMaterial??=new T.MeshStandardMaterial({color:0x44cbb4,roughness:material.roughness,metalness:material.metalness})
      world.add(new T.Mesh(geometry,thumbMaterial),new T.AmbientLight(0xffffff,1.2),sun)
      const eye=new T.PerspectiveCamera(36,2,radius/100,10*radius)
      eye.up.set(0,0,1)
